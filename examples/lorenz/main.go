@@ -13,11 +13,14 @@
 // The display tags are ssd1306, ssd1306_128x32 and ssd1306_64x48 (I2C0),
 // ili9341 (SPI0, DC D9, CS D10, RST D8), ili9325 (ITDB02 Arduino shield),
 // and the Waveshare PiZero LCD HATs st7789 (1.3inch) and st7735 (1.44inch).
+//
+// The SparkFun MicroView builds with -gc=none:
+//
+//	tinygo flash -target=microview -gc=none ./examples/lorenz
 package main
 
 import (
 	"image/color"
-	"math"
 
 	"tinygo.org/x/drivers"
 )
@@ -29,6 +32,9 @@ const (
 	dt    = 0.006
 )
 
+// The trail is static so that the example builds with -gc=none.
+var px, py [maxTrail]int16
+
 func main() {
 	run(newDisplay())
 }
@@ -36,22 +42,16 @@ func main() {
 func run(d drivers.Displayer) {
 	w, h := d.Size()
 	n := min(int(w)*int(h)/8, maxTrail)
-	px, py := make([]int16, n), make([]int16, n)
 	for i := range px {
 		px[i] = -1
 	}
 
-	var palette [64]color.RGBA
-	for i := range palette {
-		palette[i] = hue(float32(i) / float32(len(palette)))
-	}
 	black := color.RGBA{0, 0, 0, 255}
 
 	// The attractor is about 62 units wide and 52 units high.
 	scale := min(float32(w)/62, float32(h)/52)
 	cx, cy := float32(w)/2, float32(h)/2
 	x, y, z := float32(0.1), float32(0), float32(0)
-	theta := float64(0)
 	cos, sin := float32(1), float32(0)
 	for i := 0; ; i++ {
 		dx := sigma * (y - x)
@@ -61,9 +61,11 @@ func run(d drivers.Displayer) {
 		y += dy * dt
 		z += dz * dt
 
+		// Rotate by a small step without math.Sin and math.Cos, which do not fit on AVR.
+		// The new cos is used for sin so the size does not grow (Minsky circle algorithm).
 		if i%64 == 0 {
-			theta += 0.004
-			cos, sin = float32(math.Cos(theta)), float32(math.Sin(theta))
+			cos -= sin * 0.004
+			sin += cos * 0.004
 		}
 		sx := int16(cx + (x*cos-y*sin)*scale)
 		sy := int16(cy - (z-25)*scale)
@@ -73,7 +75,7 @@ func run(d drivers.Displayer) {
 			d.SetPixel(px[j], py[j], black)
 		}
 		zi := max(int(z*1.3), 0)
-		d.SetPixel(sx, sy, palette[zi%len(palette)])
+		d.SetPixel(sx, sy, hue(float32(zi%64)/64))
 		px[j], py[j] = sx, sy
 
 		if i%16 == 0 {
