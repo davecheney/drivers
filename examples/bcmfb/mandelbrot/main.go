@@ -1,5 +1,6 @@
 // Draws a zooming Mandelbrot set on the Raspberry Pi framebuffer, with one
-// goroutine for each CPU core. Build it with -scheduler=tasks or cores.
+// goroutine for each CPU core. Build it with -scheduler=tasks, or for
+// the Raspberry Pi 3B with -scheduler=cores -gc=leaking -opt=2.
 // Adapted from rp2-pio/examples/picovgamandel in github.com/tinygo-org/pio.
 package main
 
@@ -106,37 +107,25 @@ func main() {
 // work draws rows until none are left, for each view it receives. Rows are
 // taken one at a time because their drawing times differ a lot.
 func (r *renderer) work() {
+	iters := make([]int32, (int(r.w)+7)&^7)
 	for v := range r.views {
 		for {
 			py := r.nextRow.Add(1) - 1
 			if py >= int32(r.h) {
 				break
 			}
-			r.drawRow(v, int16(py))
+			r.drawRow(v, int16(py), iters)
 		}
 		r.done.Done()
 	}
 }
 
-func (r *renderer) drawRow(v view, py int16) {
-	ci := v.y0 + float64(py)*v.scale
+func (r *renderer) drawRow(v view, py int16, iters []int32) {
+	escapeRow(iters, v.x0, v.scale, v.y0+float64(py)*v.scale, v.iter)
 	for px := int16(0); px < r.w; px++ {
-		cr := v.x0 + float64(px)*v.scale
-		r.display.SetPixel(px, py, palette(escape(cr, ci, v.iter), v.iter))
+		r.display.SetPixel(px, py, palette(int(iters[px]), v.iter))
 	}
 	r.display.DisplayRow(py)
-}
-
-func escape(cr, ci float64, maxIter int) int {
-	var zr, zi float64
-	for n := 0; n < maxIter; n++ {
-		zr2, zi2 := zr*zr, zi*zi
-		if zr2+zi2 > 4 {
-			return n
-		}
-		zr, zi = zr2-zi2+cr, 2*zr*zi+ci
-	}
-	return maxIter
 }
 
 // palette leaves points in the set black and cycles the rest through three
