@@ -93,3 +93,13 @@ func (d *Device) Display() error {
 	arm.CleanDCache(uintptr(unsafe.Pointer(&d.buf[0])), uintptr(len(d.buf)*4))
 	return nil
 }
+
+// DisplayRow writes the cached pixels of row y to memory. Different goroutines
+// can draw and display different rows at the same time.
+func (d *Device) DisplayRow(y int16) {
+	if y < 0 || y >= d.height {
+		return
+	}
+	row := d.buf[int(y)*d.stride:]
+	arm.CleanDCache(uintptr(unsafe.Pointer(&row[0])), uintptr(d.width)*4)
+}

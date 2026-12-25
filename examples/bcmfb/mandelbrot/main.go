@@ -1,9 +1,13 @@
-// Draws a zooming Mandelbrot set on the Raspberry Pi framebuffer.
+// Draws a zooming Mandelbrot set on the Raspberry Pi framebuffer, with one
+// goroutine for each CPU core. Build it with -scheduler=tasks or cores.
 // Adapted from rp2-pio/examples/picovgamandel in github.com/tinygo-org/pio.
 package main
 
 import (
 	"image/color"
+	"runtime"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"tinygo.org/x/drivers/bcmfb"
@@ -31,8 +35,21 @@ const (
 	maxZoom                = 4000
 	panDivisor             = 8
 	iterBase, iterSpread   = 48, 70
-	rowsPerDisplay         = 16
 )
+
+// view is the part of the set to draw. x0, y0 is the top left corner.
+type view struct {
+	x0, y0, scale float64
+	iter          int
+}
+
+type renderer struct {
+	display *bcmfb.Device
+	w, h    int16
+	views   chan view
+	nextRow atomic.Int32
+	done    sync.WaitGroup
+}
 
 func main() {
 	display := bcmfb.New()
@@ -41,7 +58,13 @@ func main() {
 		return
 	}
 	w, h := display.Size()
-	println("mandelbrot", w, "x", h)
+	workers := runtime.NumCPU()
+	println("mandelbrot", w, "x", h, "workers", workers)
+
+	r := &renderer{display: display, w: w, h: h, views: make(chan view)}
+	for i := 0; i < workers; i++ {
+		go r.work()
+	}
 
 	dest, step := 0, 0
 	cx, cy, span := homeX, homeY, homeSpan
@@ -51,20 +74,20 @@ func main() {
 		if iter > d.iter {
 			iter = d.iter
 		}
-		ySpan := span * float64(h) / float64(w)
-		x0, y0 := cx-span/2, cy-ySpan/2
-		start := time.Now()
-		for py := int16(0); py < h; py++ {
-			ci := y0 + float64(py)*ySpan/float64(h)
-			for px := int16(0); px < w; px++ {
-				cr := x0 + float64(px)*span/float64(w)
-				display.SetPixel(px, py, palette(escape(cr, ci, iter), iter))
-			}
-			if py%rowsPerDisplay == rowsPerDisplay-1 {
-				display.Display()
-			}
+		scale := span / float64(w)
+		v := view{
+			x0:    cx - span/2,
+			y0:    cy - scale*float64(h)/2,
+			scale: scale,
+			iter:  iter,
 		}
-		display.Display()
+		start := time.Now()
+		r.nextRow.Store(0)
+		r.done.Add(workers)
+		for i := 0; i < workers; i++ {
+			r.views <- v
+		}
+		r.done.Wait()
 		println("dest", dest, "step", step, "iter", iter, "ms", time.Since(start).Milliseconds())
 
 		span *= zoom
@@ -78,6 +101,30 @@ func main() {
 		cx += (d.cx - cx) / panDivisor
 		cy += (d.cy - cy) / panDivisor
 	}
+}
+
+// work draws rows until none are left, for each view it receives. Rows are
+// taken one at a time because their drawing times differ a lot.
+func (r *renderer) work() {
+	for v := range r.views {
+		for {
+			py := r.nextRow.Add(1) - 1
+			if py >= int32(r.h) {
+				break
+			}
+			r.drawRow(v, int16(py))
+		}
+		r.done.Done()
+	}
+}
+
+func (r *renderer) drawRow(v view, py int16) {
+	ci := v.y0 + float64(py)*v.scale
+	for px := int16(0); px < r.w; px++ {
+		cr := v.x0 + float64(px)*v.scale
+		r.display.SetPixel(px, py, palette(escape(cr, ci, v.iter), v.iter))
+	}
+	r.display.DisplayRow(py)
 }
 
 func escape(cr, ci float64, maxIter int) int {
