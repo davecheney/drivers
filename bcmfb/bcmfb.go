@@ -1,7 +1,7 @@
-//go:build bcm2835 || bcm2836 || bcm2837
+//go:build bcm2711 || bcm2835 || bcm2836 || bcm2837
 
 // Package bcmfb draws on a framebuffer from the VideoCore firmware of the
-// Raspberry Pi (BCM2835, BCM2836 and BCM2837).
+// Raspberry Pi (BCM2711, BCM2835, BCM2836 and BCM2837).
 //
 // Mailbox property interface: https://github.com/raspberrypi/firmware/wiki/Mailbox-property-interface
 package bcmfb // import "tinygo.org/x/drivers/bcmfb"

@@ -1,4 +1,4 @@
-//go:build bcm2836 || bcm2837
+//go:build bcm2711 || bcm2836 || bcm2837
 
 package main
 
