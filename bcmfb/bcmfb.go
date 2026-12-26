@@ -7,7 +7,6 @@
 package bcmfb // import "tinygo.org/x/drivers/bcmfb"
 
 import (
-	"device/arm"
 	"device/bcm"
 	"errors"
 	"image/color"
@@ -90,7 +89,7 @@ func (d *Device) Display() error {
 	if len(d.buf) == 0 {
 		return nil
 	}
-	arm.CleanDCache(uintptr(unsafe.Pointer(&d.buf[0])), uintptr(len(d.buf)*4))
+	cleanDCache(uintptr(unsafe.Pointer(&d.buf[0])), uintptr(len(d.buf)*4))
 	return nil
 }
 
@@ -101,5 +100,5 @@ func (d *Device) DisplayRow(y int16) {
 		return
 	}
 	row := d.buf[int(y)*d.stride:]
-	arm.CleanDCache(uintptr(unsafe.Pointer(&row[0])), uintptr(d.width)*4)
+	cleanDCache(uintptr(unsafe.Pointer(&row[0])), uintptr(d.width)*4)
 }
