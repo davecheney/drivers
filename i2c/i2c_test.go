@@ -14,6 +14,7 @@ type wires struct {
 	remaining      int
 	stuck          bool // the device holds SCL low
 	refuse         bool // the device does not accept data
+	writeOnly      bool // the device does not accept a read
 
 	state   state
 	bit     int // number of clock pulses in this byte
@@ -110,7 +111,7 @@ func (w *wires) fall() {
 func (w *wires) accept() bool {
 	switch w.state {
 	case address:
-		if w.shift>>1 != 0x48 {
+		if w.shift>>1 != 0x48 || w.writeOnly && w.shift&1 != 0 {
 			w.state = idle
 			return false
 		}
@@ -191,6 +192,32 @@ func TestBitBangReadOnly(t *testing.T) {
 	w.checkIdle(t)
 }
 
+func TestBitBangProbe(t *testing.T) {
+	w, c := newWires()
+	w.writeOnly = true
+	for _, test := range []struct {
+		address uint8
+		r       []byte
+		want    error
+	}{
+		{0x48, nil, nil},
+		{0x49, nil, ErrNoDevice},
+		{0x48, make([]byte, 1), ErrNoDevice},
+	} {
+		w.starts, w.stops = 0, 0
+		if err := c.Bus.Transfer(test.address, nil, nil, test.r); err != test.want {
+			t.Errorf("address %#x, read %d: got %v, want %v", test.address, len(test.r), err, test.want)
+		}
+		if w.starts != 1 {
+			t.Errorf("got %d starts, want 1", w.starts)
+		}
+		w.checkIdle(t)
+	}
+	if w.regs != [256]byte{} || w.pointer != 0 {
+		t.Error("a probe changed the device")
+	}
+}
+
 func TestBitBangErrors(t *testing.T) {
 	w, c := newWires()
 	c.Address = 0x49
@@ -226,9 +253,6 @@ func TestBitBangErrors(t *testing.T) {
 		if err := c.Bus.Transfer(address, nil, nil, make([]byte, 1)); err != errAddress {
 			t.Errorf("address %#x: got %v", address, err)
 		}
-	}
-	if err := c.Bus.Transfer(0x48, nil, nil, nil); err != errEmpty {
-		t.Errorf("no data: got %v", err)
 	}
 	if err := NewBitBang(sdaPin{w}, sclPin{w}, 0).Transfer(0x48, nil, nil, make([]byte, 1)); err != errFrequency {
 		t.Errorf("no frequency: got %v", err)

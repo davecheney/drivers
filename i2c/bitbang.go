@@ -20,7 +20,7 @@ func NewBitBang(sda, scl gpio.OpenDrain, frequency uint32) *BitBang {
 
 // Transfer implements Bus.
 func (b *BitBang) Transfer(address uint8, prefix, w, r []byte) error {
-	if err := check(address, len(prefix)+len(w)+len(r)); err != nil {
+	if err := check(address); err != nil {
 		return err
 	}
 	if b.frequency == 0 {
@@ -37,7 +37,7 @@ func (b *BitBang) Transfer(address uint8, prefix, w, r []byte) error {
 }
 
 func (b *BitBang) transfer(address uint8, prefix, w, r []byte) error {
-	if len(prefix)+len(w) > 0 {
+	if len(prefix)+len(w) > 0 || len(r) == 0 {
 		if err := b.start(address << 1); err != nil {
 			return err
 		}
@@ -64,6 +64,13 @@ func (b *BitBang) transfer(address uint8, prefix, w, r []byte) error {
 		}
 	}
 	return nil
+}
+
+// probe sends only an address on the wires of a controller that cannot do this.
+func probe(sda, scl gpio.OpenDrain, frequency uint32, address uint8) error {
+	time.Sleep(10 * time.Microsecond) // the pull-ups of a chip are slow
+	b := BitBang{sda: sda, scl: scl, frequency: frequency}
+	return b.Transfer(address, nil, nil, nil)
 }
 
 // start sends a start or a repeated start, and the address.

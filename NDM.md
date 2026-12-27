@@ -1,6 +1,6 @@
 # New driver model: GPIO, SPI, I2C, REPL and DWC2 USB host
 
-Status: draft 27, 2026-12-27. This is the design for the `ndm` branch.
+Status: draft 28, 2026-12-27. This is the design for the `ndm` branch.
 
 | Package | State |
 |---|---|
@@ -323,7 +323,7 @@ type OpenDrain interface {
 
 The I2C bus in software needs pins that it can pull low, release and read. `NewOpenDrain` releases the pin and enables its pull-up. It has no polarity, because only a low level is active on such a wire.
 
-The ATmega328P has no inputs. There are no other pulls or interrupts.
+On the RP2040, `NewInputPullUp` returns an input pin for a switch to ground. The ATmega328P has no inputs. There are no other pulls or interrupts.
 
 ## SPI
 
@@ -466,6 +466,7 @@ type Bus interface {
 - **`ReadRegister` and `WriteRegister` are helpers of the class.** They do not allocate memory.
 - **There is no `Start`.** The first transfer starts the bus, as for SPI. Incorrect pins or an impossible speed return an error from that transfer.
 - **A reserved address returns an error.** This includes zero, so a `Conn` without an address does not send a general call.
+- **A transfer without data sends only the address of a write.** The result is nil or `ErrNoDevice`, and the device receives no data. This finds a device that does not accept reads, and a read of one byte does not.
 - **Each transfer has a timeout.** After a timeout, the RP2040 driver resets the controller before the next transfer.
 
 There are four buses:
@@ -476,6 +477,10 @@ There are four buses:
 | `NewAM335x` | The fixed pins of bus 0, 1 or 2 |
 | `NewESP32C3` | Any two pins, except those of the flash and the USB port |
 | `NewBitBang` | Any two `gpio.OpenDrain` pins, on any chip |
+
+The controllers of the RP2040 and the AM335x cannot send an address without data. For such a transfer, these drivers use the bus in software on the same pins, and then reset the controller. Without the reset, the RP2040 controller sees a busy bus and the next transfer has a timeout.
+
+On an Adafruit MacroPad RP2040, a scan finds devices at `21` and `26`. The device at `21` does not accept reads. A test with 24000 transfers, with and without data, had no errors at 100 kHz and at 400 kHz.
 
 On a BeagleBone Black, `NewAM335x(0, 400_000)` finds the same devices as U-Boot, and reads the same data from the EEPROM.
 
@@ -510,6 +515,7 @@ var Display = &ssd1306.Device{
 - **`Start` clears the display before it turns on the panel,** because the memory has random contents after power-on.
 - **The setup commands are the same as in the upstream driver.** For a size without a table entry, the driver also sends the reset values of the COM pins and the contrast.
 - **`Rotation90` and `Rotation270` return an error.** The upstream driver uses `Rotation0` for them.
+- **`SH1106` selects the commands of that controller.** It has 132 columns and receives each page separately. A 128-pixel panel usually has `ColumnOffset: 2`.
 - **`Display` always sets the window.** The upstream driver does not do this for a 128x64 SPI display, because of a note about corruption after 128 frames. This needs a check on hardware.
 
 ### SSD1306 on the MicroView
@@ -848,7 +854,7 @@ var Console = &repl.REPL{
 - **The index is always necessary,** also with one device. Without this rule, `spi 0 2a` has two meanings.
 - **For `spi`, the index selects a device and not a bus,** because a transfer needs a CS pin and a speed. `spi 0 m3 9f` uses mode 3.
 - **For `usb`, the index selects a host.** `usb 0 tree` prints its devices.
-- **For `i2c`, the index selects a bus,** and the person types the address. The scan needs this. It reads one byte from each address, because a write can change a device. `i2c 0 probe 50` does the same for one address.
+- **For `i2c`, the index selects a bus,** and the person types the address. The scan needs this. It sends each address without data, to find also the devices that do not accept reads. `i2c 0 probe 50` does the same for one address.
 - **A register number with 4 digits has 2 bytes.** `i2c 0 read 50 0000 16` reads an EEPROM that needs 2 bytes.
 - **A command is for devices that the program declares.** `repl.Output` operates only the pins in its list.
 - **`repl.GPIO` operates all the pins of a bank.** The index selects the bank, and the next number is the pin. There is no protection: `gpio 0 14 output` stops the serial console of a Raspberry Pi.
@@ -920,10 +926,13 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 | `examples/console` | A REPL on a monitor | `beaglebone-black` |
 | `examples/gpio` | Blink | `pico` |
 | `examples/lorenz` | The Lorenz attractor | `examples/lorenz/microview.json`, on the MicroView, and `xiao-esp32c3` with an SSD1306 on I2C |
+| `examples/macropad-rp2040` | Shows the keys, the encoder and an I2C scan on the display | `macropad-rp2040` |
+| `examples/macropad-rp2040-synth` | A small synthesizer | `macropad-rp2040` |
 | `examples/usbhost` | Prints keys, mouse motion and the start of a disk | the four boards |
 | `examples/framebuffer` | Colour bars, and a zoom into the Mandelbrot set | the four boards and the Pi 4B |
 
 - **`gpio` is the first package.** It receives a new chip family or a new feature only when another driver in the fork needs it.
+- **The MacroPad examples also use drivers of the old model,** for the NeoPixels, the encoder and the speaker. `ndm` has no PIO, interrupts or PWM.
 - **`gpio` uses only `device/...`.** `spi` and `i2c` also call `machine.CPUFrequency`. None of them needs a change to TinyGo.
 - **`spi` and `repl` must not import `fmt`.** `encoding/hex` imports it, and added 42 KB to the SPI example. `strconv.ParseUint` adds 6 KB, because its errors quote the text. Use `internal/ascii` to parse and print numbers.
 - **The USB example needs a TinyGo build with the Pi targets.** TinyGo 0.45.0 does not have them.

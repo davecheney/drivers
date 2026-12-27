@@ -15,7 +15,7 @@ var (
 	white = color.RGBA{R: 255, G: 255, B: 255, A: 255}
 )
 
-// controller simulates an SSD1306.
+// controller simulates an SSD1306 or an SH1106.
 type controller struct {
 	t       *testing.T
 	err     error // result of each transfer
@@ -28,7 +28,8 @@ type controller struct {
 	remap, scanDec bool
 	c0, c1, p0, p1 int
 	col, page      int
-	memory         [8][128]byte
+	memory         [8][132]byte
+	sh1106         bool
 }
 
 func newController(t *testing.T) *controller {
@@ -47,7 +48,7 @@ func (c *controller) command(b byte) {
 	code, args := c.pending[0], c.pending[1:]
 	want := 0
 	switch code {
-	case SETCONTRAST, SETDISPLAYOFFSET, SETCOMPINS, SETVCOMDETECT, SETDISPLAYCLOCKDIV, SETPRECHARGE, SETMULTIPLEX, MEMORYMODE, CHARGEPUMP:
+	case SETCONTRAST, SETDISPLAYOFFSET, SETCOMPINS, SETVCOMDETECT, SETDISPLAYCLOCKDIV, SETPRECHARGE, SETMULTIPLEX, MEMORYMODE, CHARGEPUMP, setPump:
 		want = 1
 	case COLUMNADDR, PAGEADDR:
 		want = 2
@@ -57,6 +58,18 @@ func (c *controller) command(b byte) {
 	}
 	c.pending = nil
 	c.settings[code] = args
+	if c.sh1106 {
+		switch {
+		case code < 0x10:
+			c.col = c.col&^15 | int(code)
+		case code < 0x20:
+			c.col = c.col&15 | int(code&15)<<4
+		case code >= 0xB0 && code < 0xB8:
+			c.page = int(code & 7)
+		case code == CHARGEPUMP, code == MEMORYMODE, code == COLUMNADDR, code == PAGEADDR:
+			c.t.Errorf("the SH1106 does not have command %#x", code)
+		}
+	}
 	switch code {
 	case DISPLAYON:
 		c.on = true
@@ -77,6 +90,10 @@ func (c *controller) command(b byte) {
 
 func (c *controller) data(b byte) {
 	c.memory[c.page][c.col] = b
+	if c.sh1106 {
+		c.col = min(c.col+1, 131)
+		return
+	}
 	if c.col++; c.col > c.c1 {
 		c.col = c.c0
 		if c.page++; c.page > c.p1 {
@@ -87,10 +104,11 @@ func (c *controller) data(b byte) {
 
 // lit returns whether a person sees the pixel on. The panel is wired for Rotation0.
 func (c *controller) lit(d *Device, x, y int16) bool {
-	segment, com := 127-int(x+d.ColumnOffset), int(d.Height-1-y)
+	last := int(d.columns()) - 1
+	segment, com := last-int(x+d.ColumnOffset), int(d.Height-1-y)
 	column, row := segment, com
 	if c.remap {
-		column = 127 - segment
+		column = last - segment
 	}
 	if c.scanDec {
 		row = int(d.Height) - 1 - com
@@ -174,10 +192,11 @@ func check(t *testing.T, c *controller, d *Device, want func(x, y int16) bool) {
 func TestDisplay(t *testing.T) {
 	image := func(x, y int16) bool { return x == 0 && y == 0 || x == 2 && y > 5 || (x*7+y*3)%11 == 0 }
 	for name, connect := range connections {
-		for _, size := range [][3]int16{{0, 0, 0}, {128, 32, 0}, {96, 16, 0}, {64, 48, 32}, {72, 40, 28}, {72, 40, 3}} {
+		for _, size := range [][4]int16{{0, 0, 0}, {128, 32, 0}, {96, 16, 0}, {64, 48, 32}, {72, 40, 28}, {72, 40, 3}, {128, 64, 2, 1}, {128, 64, 4, 1}, {72, 40, 30, 1}} {
 			for _, rotation := range []drivers.Rotation{drivers.Rotation0, drivers.Rotation180} {
 				c := newController(t)
-				d := &Device{Conn: connect(c), Width: size[0], Height: size[1], ColumnOffset: size[2], Rotation: rotation}
+				c.sh1106 = size[3] != 0
+				d := &Device{Conn: connect(c), Width: size[0], Height: size[1], ColumnOffset: size[2], Rotation: rotation, SH1106: c.sh1106}
 				d.Buffer = make([]byte, int(size[0])*int(size[1])/8)
 				if size[0] == 0 {
 					d.Buffer = make([]byte, 128*64/8)

@@ -106,6 +106,17 @@ func (p OutputPin) String() string {
 // InputPin is an input pin, with the same bits as OutputPin.
 type InputPin uint8
 
+// NewInputPullUp enables an input pin and its pull-up. It panics if the pin does not exist.
+func NewInputPullUp(offset uint8, p Polarity) InputPin {
+	pin := InputPin(offset)
+	if p == ActiveLow {
+		pin |= InputPin(activeLow)
+	}
+	pin.setup()
+	rp2040.EnablePullUp(offset)
+	return pin
+}
+
 func (p InputPin) setup() {
 	offset := uint8(p &^ InputPin(activeLow))
 	if offset >= pins {

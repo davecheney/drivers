@@ -13,7 +13,6 @@ var (
 
 	errNoAck     = errors.New("i2c: device did not accept the data")
 	errAddress   = errors.New("i2c: address is missing or reserved")
-	errEmpty     = errors.New("i2c: transfer has no data")
 	errLength    = errors.New("i2c: transfer is too long")
 	errTimeout   = errors.New("i2c: timeout")
 	errBus       = errors.New("i2c: bus is not available")
@@ -24,7 +23,7 @@ var (
 // Bus is a controller and its wires. The first transfer starts the bus.
 type Bus interface {
 	// Transfer writes prefix and w as one message, and then reads r.
-	// Each of the three can be empty, but not all.
+	// If all three are empty, it sends only the address of a write, to find a device.
 	Transfer(address uint8, prefix, w, r []byte) error
 }
 
@@ -58,12 +57,9 @@ func (c *Conn) String() string {
 }
 
 // check returns an error for a transfer that no bus can do.
-func check(address uint8, length int) error {
+func check(address uint8) error {
 	if address < 0x08 || address > 0x77 {
 		return errAddress
-	}
-	if length == 0 {
-		return errEmpty
 	}
 	return nil
 }

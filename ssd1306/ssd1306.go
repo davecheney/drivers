@@ -1,6 +1,8 @@
 // Package ssd1306 implements a driver for the SSD1306 OLED controller, which is available with various panel sizes.
+// It also supports the SH1106, which has almost the same commands.
 //
-// Datasheet: https://cdn-shop.adafruit.com/datasheets/SSD1306.pdf
+// Datasheets: https://cdn-shop.adafruit.com/datasheets/SSD1306.pdf and
+// https://cdn-shop.adafruit.com/datasheets/SH1106datasheet.pdf
 package ssd1306 // import "tinygo.org/x/drivers/ssd1306"
 
 import (
@@ -32,6 +34,7 @@ type Device struct {
 	Rotation      drivers.Rotation // Rotation0 or Rotation180, SetRotation changes it after Start
 	Buffer        []byte           // the frame, exactly Width*Height/8 bytes
 	ExternalVCC   bool             // the module supplies the panel voltage, the default is the charge pump
+	SH1106        bool             // the controller is an SH1106, and ColumnOffset is 2 for most panels
 
 	cmd [26]byte
 }
@@ -44,7 +47,7 @@ func (d *Device) Start() error {
 	if d.Height == 0 {
 		d.Height = 64
 	}
-	if d.Width < 0 || d.ColumnOffset < 0 || int(d.Width)+int(d.ColumnOffset) > 128 ||
+	if d.Width < 0 || d.ColumnOffset < 0 || int(d.Width)+int(d.ColumnOffset) > int(d.columns()) ||
 		d.Height < 16 || d.Height > 64 || d.Height%8 != 0 {
 		return errSize
 	}
@@ -63,6 +66,15 @@ func (d *Device) Start() error {
 	if d.ExternalVCC {
 		pump, precharge = 0x10, 0x22
 	}
+	setup := [...]byte{CHARGEPUMP, pump, MEMORYMODE, 0} // horizontal
+	if d.SH1106 {
+		// This controller has a different command for the pump, and only one memory mode.
+		pump = 0x8B
+		if d.ExternalVCC {
+			pump = 0x8A
+		}
+		setup = [...]byte{setPump, pump, setPage, SETLOWCOLUMN}
+	}
 	pins, contrast := d.panel()
 	if err := d.commands([]byte{
 		DISPLAYOFF,
@@ -70,8 +82,7 @@ func (d *Device) Start() error {
 		SETMULTIPLEX, byte(d.Height - 1),
 		SETDISPLAYOFFSET, 0,
 		SETSTARTLINE,
-		CHARGEPUMP, pump,
-		MEMORYMODE, 0, // horizontal
+		setup[0], setup[1], setup[2], setup[3],
 		SETCOMPINS, pins,
 		SETCONTRAST, contrast,
 		SETPRECHARGE, precharge,
@@ -89,6 +100,20 @@ func (d *Device) Start() error {
 		return err
 	}
 	return d.Sleep(false)
+}
+
+// Commands of the SH1106.
+const (
+	setPump = 0xAD
+	setPage = 0xB0
+)
+
+// columns returns the width of the display memory.
+func (d *Device) columns() int16 {
+	if d.SH1106 {
+		return 132
+	}
+	return 128
 }
 
 // panel returns the COM pins configuration and the contrast.
@@ -130,7 +155,16 @@ func (d *Device) commands(c []byte) error {
 func (d *Device) Display() error {
 	first := d.ColumnOffset
 	if d.Rotation == drivers.Rotation180 {
-		first = 128 - d.Width - d.ColumnOffset // the columns are in reverse order
+		first = d.columns() - d.Width - d.ColumnOffset // the columns are in reverse order
+	}
+	if d.SH1106 {
+		for page := range int(d.Height / 8) {
+			d.cmd[0], d.cmd[1], d.cmd[2] = setPage|byte(page), SETLOWCOLUMN|byte(first&15), SETHIGHCOLUMN|byte(first>>4)
+			if err := d.Conn.send(d.cmd[:3], d.Buffer[page*int(d.Width):][:d.Width]); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	copy(d.cmd[:], []byte{
 		COLUMNADDR, byte(first), byte(first + d.Width - 1),

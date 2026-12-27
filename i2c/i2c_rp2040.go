@@ -7,6 +7,7 @@ import (
 	"machine"
 	"time"
 
+	"tinygo.org/x/drivers/gpio"
 	"tinygo.org/x/drivers/internal/ascii"
 	"tinygo.org/x/drivers/internal/rp2040"
 )
@@ -60,7 +61,7 @@ func (b *RP2040) start() error {
 func (b *RP2040) Transfer(address uint8, prefix, w, r []byte) error {
 	written := len(prefix) + len(w)
 	total := written + len(r)
-	if err := check(address, total); err != nil {
+	if err := check(address); err != nil {
 		return err
 	}
 	if !b.started {
@@ -78,6 +79,11 @@ func (b *RP2040) Transfer(address uint8, prefix, w, r []byte) error {
 		if time.Since(begin) > timeout {
 			return b.fail()
 		}
+	}
+	if total == 0 {
+		// Without its wires, the controller sees a busy bus until a reset.
+		b.started = false
+		return probe(gpio.NewOpenDrain(b.sda), gpio.NewOpenDrain(b.scl), b.frequency, address)
 	}
 	b.regs.IC_TAR.Set(uint32(address))
 	b.regs.IC_ENABLE.Set(rp.I2C0_IC_ENABLE_ENABLE)

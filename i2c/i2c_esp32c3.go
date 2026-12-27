@@ -100,7 +100,7 @@ func espConnect(pin uint8, signal uint32) {
 // Transfer implements Bus.
 func (b *ESP32C3) Transfer(address uint8, prefix, w, r []byte) error {
 	written := len(prefix) + len(w)
-	if err := check(address, written+len(r)); err != nil {
+	if err := check(address); err != nil {
 		return err
 	}
 	if !b.started {
@@ -122,6 +122,14 @@ func (b *ESP32C3) Transfer(address uint8, prefix, w, r []byte) error {
 	esp.I2C0.FIFO_CONF.SetBits(resetFIFO)
 	esp.I2C0.FIFO_CONF.ClearBits(resetFIFO)
 
+	if written+len(r) == 0 {
+		esp.I2C0.DATA.Set(uint32(address << 1))
+		err := b.run(deadline, espStart, espWrite|1, espStop)
+		if err == errNoAck {
+			return ErrNoDevice
+		}
+		return err
+	}
 	if written != 0 {
 		if err := b.address(address<<1, deadline); err != nil {
 			return err

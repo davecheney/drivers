@@ -2,7 +2,7 @@ package repl
 
 import "tinygo.org/x/drivers/i2c"
 
-// I2C returns the i2c command. The scan and the probe read one byte from an address.
+// I2C returns the i2c command. The scan and the probe send an address without data.
 // All numbers are hexadecimal, except the index and the count. A register with 4 digits has 2 bytes.
 func I2C(buses ...i2c.Bus) Command {
 	return indexed("i2c", "scan | probe <address> | read <address> <register> <count> | write <address> <register> <byte>...", buses,
@@ -16,7 +16,7 @@ func I2C(buses ...i2c.Bus) Command {
 				if err != nil {
 					return err
 				}
-				return bus.Transfer(address[0], nil, nil, make([]byte, 1))
+				return bus.Transfer(address[0], nil, nil, nil)
 			}
 			if len(args) < 4 {
 				return ErrUsage
@@ -53,10 +53,9 @@ func I2C(buses ...i2c.Bus) Command {
 }
 
 func scan(out Port, bus i2c.Bus) error {
-	var data [1]byte
 	found := make([]byte, 0, 16)
 	for address := uint8(0x08); address <= 0x77; address++ {
-		err := bus.Transfer(address, nil, nil, data[:])
+		err := bus.Transfer(address, nil, nil, nil)
 		if err == nil {
 			found = append(found, address)
 		} else if err != i2c.ErrNoDevice {

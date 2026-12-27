@@ -223,12 +223,12 @@ func TestI2C(t *testing.T) {
 		err          error
 	}{
 		{in: "i2c", out: "0: SDA 4\r\n"},
-		{in: "i2c 0 scan", out: "48 50 \r\n", log: "48:,,1 50:,,1 "},
+		{in: "i2c 0 scan", out: "48 50 \r\n", log: "48:,,0 50:,,0 "},
 		{in: "i2c 0 scan", out: "broken\r\n", err: errors.New("broken")},
 		{in: "i2c 0 read 48 1 10", out: "01 02 03 04 05 06 07 08 09 0a \r\n", log: "48:01,,10 "},
 		{in: "i2c 0 read 48 0110 2", out: "01 02 \r\n", log: "48:0110,,2 "},
 		{in: "i2c 0 read 48 110 2", out: usage},
-		{in: "i2c 0 probe 48", log: "48:,,1 "},
+		{in: "i2c 0 probe 48", log: "48:,,0 "},
 		{in: "i2c 0 probe 49", out: "i2c: no device at this address\r\n"},
 		{in: "i2c 0 probe", out: usage},
 		{in: "i2c 0 read 49 1 2", out: "i2c: no device at this address\r\n"},

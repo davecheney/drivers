@@ -126,6 +126,39 @@ func (p InputPin) Get() (active bool) {
 // String returns the pin number and the polarity.
 func (p InputPin) String() string { return pinString(uint8(p)) }
 
+// OpenDrainPin is an open-drain pin with a pull-up.
+type OpenDrainPin uint8
+
+// OpenDrain enables an open-drain pin and releases it. It panics if the pin does not exist.
+func (b SoC) OpenDrain(pin uint8) OpenDrainPin {
+	p := OpenDrainPin(b.pin(pin, ActiveHigh))
+	p.Set(false)
+	registers(uint8(b)).CLEARDATAOUT.Set(1 << pin)
+	am335x.EnablePullUp(uint8(p))
+	am335x.SetFunction(uint8(p), am335x.FunctionGPIO)
+	return p
+}
+
+// Set implements OpenDrain. The output level is always low.
+func (p OpenDrainPin) Set(low bool) {
+	regs, mask := registers(uint8(p)>>5&3), uint32(1)<<(p&31)
+	if low {
+		regs.OE.ClearBits(mask)
+	} else {
+		regs.OE.SetBits(mask)
+	}
+}
+
+// Get implements OpenDrain.
+func (p OpenDrainPin) Get() (low bool) {
+	return !registers(uint8(p) >> 5 & 3).DATAIN.HasBits(1 << (p & 31))
+}
+
+// String returns the pin number.
+func (p OpenDrainPin) String() string {
+	return "GPIO" + ascii.Itoa(int(p>>5&3)) + "_" + ascii.Itoa(int(p&31))
+}
+
 func pinString(p uint8) string {
 	s := "GPIO" + ascii.Itoa(int(p>>5&3)) + "_" + ascii.Itoa(int(p&31))
 	if p&activeLow != 0 {
