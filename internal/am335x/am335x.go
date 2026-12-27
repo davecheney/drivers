@@ -11,6 +11,7 @@ import (
 // Clock control registers. arch/arm/include/asm/arch-am33xx/cpu.h in U-Boot.
 const (
 	ClockLCDC  = 0x44e00018
+	ClockUSB   = 0x44e0001c // both ports
 	ClockSPI0  = 0x44e0004c
 	ClockSPI1  = 0x44e00050
 	ClockI2C0  = 0x44e004b8

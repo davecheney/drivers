@@ -4,7 +4,6 @@ package usbhost
 
 import (
 	"device/bcm"
-	"errors"
 	"runtime/volatile"
 	"time"
 	"unsafe"
@@ -72,11 +71,6 @@ const (
 	portPowered    = 1 << 12
 	portWriteClear = 1<<1 | 1<<2 | 1<<3 | 1<<5 // the port also disables if a program writes 1 to bit 2
 	portSpeedPos   = 17
-)
-
-var (
-	errController = errors.New("usb: controller does not respond")
-	errPort       = errors.New("usb: port did not reset")
 )
 
 // Start implements Controller.

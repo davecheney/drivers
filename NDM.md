@@ -79,7 +79,7 @@ There are three layers. Each one uses the layer below it through an interface.
 |---|---|---|
 | Class drivers | Keyboard, mouse, disk | `usbhid`, `usbmsc` |
 | `Host` | Enumeration, addresses, descriptors, hubs | `usbhost` |
-| `Controller` | DWC2 | `usbhost`, `dwc2.go` |
+| `Controller` | DWC2, MUSB | `usbhost`, `dwc2.go`, `musb.go` |
 
 The program declares them as package variables. There is no registry and no lookup by name.
 
@@ -209,6 +209,17 @@ A split transfer has two parts for each packet. The start split sends the reques
 - **For interrupt transfers, the hub retains the result for a short time.** The driver starts in one of the first 4 microframes of a frame. It then asks in the second, third and fourth microframe after the start. So a poll of a keyboard can wait for up to 1 ms.
 - **After an error, the driver clears the buffer of the hub.** Otherwise the hub can refuse the transfers of other devices.
 - **`usbhost/dwc2_transfer.go` contains this logic without registers.** Its tests simulate the hub and its microframes, because QEMU has no split transactions.
+
+### MUSB driver
+
+The AM335x has two controllers from Mentor Graphics. `NewMUSB1` returns the one of the type A connector of the BeagleBone Black. The host, the hubs and the class drivers did not change for it.
+
+- **Each endpoint of a device has its own channel.** The controller has 15 channels, and also one for control transfers. A channel is free again when a different device receives the address.
+- **An interrupt request stays active between polls.** The controller asks the keyboard again by itself, so a poll without a report reads only a few registers. The DWC2 driver can wait for up to 1 ms.
+- **The controller does the split transactions.** The driver writes only the address and the port of the hub.
+- **It uses no DMA.** The program copies each packet to or from the FIFO.
+
+A Lenovo keyboard (17ef:6047) works directly in the connector. Hubs, disks and a disconnection are not checked.
 
 ## GPIO pin
 
@@ -785,7 +796,7 @@ screen.Write([]byte("hello\n"))
 
 `framebuffer.EDIDMode` returns the best mode of a monitor from its EDID. A mode of a different size is not sharp, because the monitor scales it.
 
-`examples/console` shows a REPL on the monitor of a BeagleBone Black and on its serial port. The input comes from the serial port. A USB keyboard needs a USB host driver for the AM335x.
+`examples/console` shows a REPL on the monitor of a BeagleBone Black and on its serial port. The input comes from a USB keyboard and from the serial port. A key that a person holds down does not repeat, because the keyboard leaves this to the host.
 
 ### Not solved
 
@@ -898,6 +909,7 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 | `dma` | `Buffer`, and one file for each chip family | BCM2835, BCM2836, BCM2837 |
 | `usbhost` | Interfaces and `Host` | all |
 | `usbhost`, `dwc2.go` | The controller driver | BCM2835, BCM2836, BCM2837 |
+| `usbhost`, `musb.go` | The controller driver | AM335x |
 | `usbhid`, `usbmsc` | The class drivers | all |
 | `framebuffer` | `Buffer`, `Flush`, and one file for each controller | BCM2835, BCM2836, BCM2837, BCM2711 |
 | `console` | Text on a `Buffer`, with a font from `tinyfont` | all |

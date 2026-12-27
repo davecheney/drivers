@@ -26,6 +26,9 @@ var (
 	ErrStall   = errors.New("usb: device refuses the request")
 	ErrTimeout = errors.New("usb: timeout")
 	ErrBus     = errors.New("usb: transaction error")
+
+	errController = errors.New("usb: controller does not respond")
+	errPort       = errors.New("usb: port did not reset")
 )
 
 // Speed is the speed of a device.
