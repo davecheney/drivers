@@ -1,33 +1,78 @@
+// This example draws a test pattern, then accepts commands from a serial terminal.
+//
+//	GP17 CS, GP18 SCK, GP19 SDA, GP20 DC, GP21 RESET, GP22 backlight
+//
+// The corners are red (top left), green (top right), blue (bottom left) and white (bottom right).
+// The README of the st7735 package describes what to change if the colors or the edges are not correct.
 package main
 
 import (
-	"machine"
-
+	"device/rp"
 	"image/color"
+	"machine"
+	"time"
 
+	"tinygo.org/x/drivers/gpio"
+	"tinygo.org/x/drivers/repl"
+	"tinygo.org/x/drivers/spi"
 	"tinygo.org/x/drivers/st7735"
 )
 
+var (
+	bus spi.Bus = spi.NewPL022(rp.SPI0, 18, 19, spi.NoPin)
+
+	display = &st7735.Device{
+		Conn: spi.Conn{
+			Bus:       bus,
+			CS:        gpio.NewOutput(17, gpio.ActiveLow),
+			Frequency: 8_000_000,
+		},
+		DC:        gpio.NewOutput(20, gpio.ActiveHigh),
+		Reset:     gpio.NewOutput(21, gpio.ActiveLow),
+		Backlight: gpio.NewOutput(22, gpio.ActiveHigh),
+		Model:     st7735.GREENTAB,
+	}
+
+	console = &repl.REPL{
+		Port: machine.Serial,
+		Commands: []repl.Command{
+			repl.Display("lcd", display),
+		},
+	}
+)
+
 func main() {
-	machine.SPI0.Configure(machine.SPIConfig{
-		Frequency: 8000000,
-	})
-	display := st7735.New(machine.SPI0, machine.P6, machine.P7, machine.P8, machine.P9)
-	display.Configure(st7735.Config{})
+	err := display.Start()
+	if err == nil {
+		err = drawPattern()
+	}
+	if err != nil {
+		println(err.Error())
+	}
+	for {
+		console.Poll()
+		time.Sleep(time.Millisecond)
+	}
+}
 
-	width, height := display.Size()
-
-	white := color.RGBA{255, 255, 255, 255}
-	red := color.RGBA{255, 0, 0, 255}
-	blue := color.RGBA{0, 0, 255, 255}
-	green := color.RGBA{0, 255, 0, 255}
-	black := color.RGBA{0, 0, 0, 255}
-
-	display.FillScreen(black)
-
-	display.FillRectangle(0, 0, width/2, height/2, white)
-	display.FillRectangle(width/2, 0, width/2, height/2, red)
-	display.FillRectangle(0, height/2, width/2, height/2, green)
-	display.FillRectangle(width/2, height/2, width/2, height/2, blue)
-	display.FillRectangle(width/4, height/4, width/2, height/2, black)
+func drawPattern() error {
+	w, h := display.Size()
+	if err := display.FillScreen(color.RGBA{A: 255}); err != nil {
+		return err
+	}
+	const size = 20
+	for _, r := range [...]struct {
+		x, y int16
+		c    color.RGBA
+	}{
+		{0, 0, color.RGBA{R: 255, A: 255}},
+		{w - size, 0, color.RGBA{G: 255, A: 255}},
+		{0, h - size, color.RGBA{B: 255, A: 255}},
+		{w - size, h - size, color.RGBA{R: 255, G: 255, B: 255, A: 255}},
+	} {
+		if err := display.FillRectangle(r.x, r.y, size, size, r.c); err != nil {
+			return err
+		}
+	}
+	return nil
 }

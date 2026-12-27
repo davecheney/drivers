@@ -1,28 +1,28 @@
-// Package st7735 implements a driver for the ST7735 TFT displays, it comes in various screen sizes.
+// Package st7735 implements a driver for ST7735 TFT displays, which are available in various sizes.
 //
 // Datasheet: https://www.crystalfontz.com/controllers/Sitronix/ST7735R/319/
 package st7735 // import "tinygo.org/x/drivers/st7735"
 
 import (
+	"errors"
 	"image/color"
 	"time"
 
-	"errors"
-
 	"tinygo.org/x/drivers"
-	"tinygo.org/x/drivers/internal/legacy"
-	"tinygo.org/x/drivers/internal/pin"
+	"tinygo.org/x/drivers/gpio"
 	"tinygo.org/x/drivers/pixel"
+	"tinygo.org/x/drivers/spi"
 )
 
+// Model is the type of panel.
 type Model uint8
 
-// Rotation controls the rotation used by the display.
-//
-// Deprecated: use drivers.Rotation instead.
-type Rotation = drivers.Rotation
+const (
+	GREENTAB   Model = iota // 128x160
+	MINI80x160              // 80x160, inverted colors in BGR order
+)
 
-// Pixel formats supported by the st7735 driver.
+// Color is a pixel format that the display supports.
 type Color interface {
 	pixel.RGB444BE | pixel.RGB565BE
 
@@ -30,451 +30,330 @@ type Color interface {
 }
 
 var (
-	errOutOfBounds = errors.New("rectangle coordinates outside display area")
+	errOutOfBounds = errors.New("st7735: rectangle is outside the display area")
+	errBufferSize  = errors.New("st7735: buffer length does not match the rectangle size")
 )
 
-// Device wraps an SPI connection.
+// Device is a display with 16 bits per pixel.
 type Device = DeviceOf[pixel.RGB565BE]
 
-// DeviceOf is a generic version of Device, which supports different pixel
-// formats.
+// DeviceOf is a display with a selectable pixel format.
+// Set the exported fields before Start and do not change them after it.
 type DeviceOf[T Color] struct {
-	bus          drivers.SPI
-	dcPin        pin.OutputFunc
-	resetPin     pin.OutputFunc
-	csPin        pin.OutputFunc
-	blPin        pin.OutputFunc
-	width        int16
-	height       int16
-	columnOffset int16
-	rowOffset    int16
-	rotation     drivers.Rotation
-	batchLength  int16
-	model        Model
-	isBGR        bool
-	batchData    pixel.Image[T] // "image" with width, height of (batchLength, 1)
+	Conn      spi.Conn    // the maximum write frequency is 15 MHz
+	DC        gpio.Output // active for data, inactive for commands
+	Reset     gpio.Output // optional
+	Backlight gpio.Output // optional
+
+	Model         Model
+	Width, Height int16 // the default is the size of the model
+	ColumnOffset  int16 // position of the panel in the display memory
+	RowOffset     int16
+	Rotation      drivers.Rotation // SetRotation changes it after Start
+
+	// Some panels differ from their model. These fields reverse its default.
+	Invert      bool
+	SwapRedBlue bool
+
+	code   [1]byte
+	buf    [4]byte
+	pixels pixel.Image[T] // one line
 }
 
-// Config is the configuration for the display
-type Config struct {
-	Width        int16
-	Height       int16
-	Rotation     drivers.Rotation
-	Model        Model
-	RowOffset    int16
-	ColumnOffset int16
-}
-
-// New creates a new ST7735 connection. The SPI wire must already be configured.
-func New(bus drivers.SPI, resetPin, dcPin, csPin, blPin pin.Output) Device {
-	return NewOf[pixel.RGB565BE](bus, resetPin, dcPin, csPin, blPin)
-}
-
-// NewOf creates a new ST7735 connection with a particular pixel format. The SPI
-// wire must already be configured.
-func NewOf[T Color](bus drivers.SPI, resetPin, dcPin, csPin, blPin pin.Output) DeviceOf[T] {
-	// IMPORTANT: pin configuration should really be done outside of this driver,
-	// but for backwards compatibility with existing code, we do it here.
-	legacy.ConfigurePinOut(dcPin)
-	legacy.ConfigurePinOut(resetPin)
-	legacy.ConfigurePinOut(csPin)
-	legacy.ConfigurePinOut(blPin)
-	return DeviceOf[T]{
-		bus:      bus,
-		dcPin:    dcPin.Set,
-		resetPin: resetPin.Set,
-		csPin:    csPin.Set,
-		blPin:    blPin.Set,
+// Each entry is a command, a delay in units of 10 ms, the data length and the data.
+var (
+	powerSetup = []byte{
+		SWRESET, 15, 0,
+		SLPOUT, 50, 0,
+		FRMCTR1, 0, 3, 0x01, 0x2C, 0x2D,
+		FRMCTR2, 0, 3, 0x01, 0x2C, 0x2D,
+		FRMCTR3, 0, 6, 0x01, 0x2C, 0x2D, 0x01, 0x2C, 0x2D,
+		INVCTR, 0, 1, 0x07,
+		PWCTR1, 0, 3, 0xA2, 0x02, 0x84,
+		PWCTR2, 0, 1, 0xC5,
+		PWCTR3, 0, 2, 0x0A, 0x00,
+		PWCTR4, 0, 2, 0x8A, 0x2A,
+		PWCTR5, 0, 2, 0x8A, 0xEE,
+		VMCTR1, 0, 1, 0x0E,
 	}
-}
+	colorSetup = []byte{
+		GMCTRP1, 0, 16,
+		0x02, 0x1C, 0x07, 0x12, 0x37, 0x32, 0x29, 0x2D,
+		0x29, 0x25, 0x2B, 0x39, 0x00, 0x01, 0x03, 0x10,
+		GMCTRN1, 0, 16,
+		0x03, 0x1D, 0x07, 0x06, 0x2E, 0x2C, 0x29, 0x2D,
+		0x2E, 0x2E, 0x37, 0x3F, 0x00, 0x00, 0x02, 0x10,
+		NORON, 1, 0,
+		DISPON, 50, 0,
+	}
+)
 
-// Configure initializes the display with default configuration
-func (d *DeviceOf[T]) Configure(cfg Config) {
-	d.model = cfg.Model
-	if cfg.Width != 0 {
-		d.width = cfg.Width
-	} else {
-		if d.model == MINI80x160 {
-			d.width = 80
-		} else {
-			d.width = 128
+// Start resets the display and sets it up. It sleeps for more than one second.
+func (d *DeviceOf[T]) Start() error {
+	if d.Width == 0 {
+		d.Width = 128
+		if d.Model == MINI80x160 {
+			d.Width = 80
 		}
 	}
-	if cfg.Height != 0 {
-		d.height = cfg.Height
-	} else {
-		d.height = 160
+	if d.Height == 0 {
+		d.Height = 160
 	}
-	d.rotation = cfg.Rotation
-	d.rowOffset = cfg.RowOffset
-	d.columnOffset = cfg.ColumnOffset
+	// RGB444BE needs an even number of pixels.
+	line := max(d.Width, d.Height)
+	line += line & 1
+	d.pixels = pixel.NewImage[T](int(line), 1)
 
-	d.batchLength = d.width
-	if d.height > d.width {
-		d.batchLength = d.height
-	}
-	d.batchLength += d.batchLength & 1
-	d.batchData = pixel.NewImage[T](int(d.batchLength), 1)
-
-	// reset the device
-	d.resetPin.High()
-	time.Sleep(5 * time.Millisecond)
-	d.resetPin.Low()
-	time.Sleep(20 * time.Millisecond)
-	d.resetPin.High()
-	time.Sleep(150 * time.Millisecond)
-
-	// Common initialization
-	d.Command(SWRESET)
-	time.Sleep(150 * time.Millisecond)
-	d.Command(SLPOUT)
-	time.Sleep(500 * time.Millisecond)
-	d.Command(FRMCTR1)
-	d.Data(0x01)
-	d.Data(0x2C)
-	d.Data(0x2D)
-	d.Command(FRMCTR2)
-	d.Data(0x01)
-	d.Data(0x2C)
-	d.Data(0x2D)
-	d.Command(FRMCTR3)
-	d.Data(0x01)
-	d.Data(0x2C)
-	d.Data(0x2D)
-	d.Data(0x01)
-	d.Data(0x2C)
-	d.Data(0x2D)
-	d.Command(INVCTR)
-	d.Data(0x07)
-	d.Command(PWCTR1)
-	d.Data(0xA2)
-	d.Data(0x02)
-	d.Data(0x84)
-	d.Command(PWCTR2)
-	d.Data(0xC5)
-	d.Command(PWCTR3)
-	d.Data(0x0A)
-	d.Data(0x00)
-	d.Command(PWCTR4)
-	d.Data(0x8A)
-	d.Data(0x2A)
-	d.Command(PWCTR5)
-	d.Data(0x8A)
-	d.Data(0xEE)
-	d.Command(VMCTR1)
-	d.Data(0x0E)
-
-	// Set the color format depending on the generic type.
-	d.Command(COLMOD)
-	var zeroColor T
-	switch any(zeroColor).(type) {
-	case pixel.RGB444BE:
-		d.Data(0x03) // 12 bits per pixel
-	default:
-		d.Data(0x05) // 16 bits per pixel
+	if d.Reset != nil {
+		d.Reset.Set(false)
+		time.Sleep(5 * time.Millisecond)
+		d.Reset.Set(true)
+		time.Sleep(20 * time.Millisecond)
+		d.Reset.Set(false)
+		time.Sleep(150 * time.Millisecond)
 	}
 
-	if d.model == GREENTAB {
-		d.InvertColors(false)
-	} else if d.model == MINI80x160 {
-		d.isBGR = true
-		d.InvertColors(true)
+	if err := d.setup(powerSetup); err != nil {
+		return err
 	}
-
-	// common color adjustment
-	d.Command(GMCTRP1)
-	d.Data(0x02)
-	d.Data(0x1C)
-	d.Data(0x07)
-	d.Data(0x12)
-	d.Data(0x37)
-	d.Data(0x32)
-	d.Data(0x29)
-	d.Data(0x2D)
-	d.Data(0x29)
-	d.Data(0x25)
-	d.Data(0x2B)
-	d.Data(0x39)
-	d.Data(0x00)
-	d.Data(0x01)
-	d.Data(0x03)
-	d.Data(0x10)
-	d.Command(GMCTRN1)
-	d.Data(0x03)
-	d.Data(0x1D)
-	d.Data(0x07)
-	d.Data(0x06)
-	d.Data(0x2E)
-	d.Data(0x2C)
-	d.Data(0x29)
-	d.Data(0x2D)
-	d.Data(0x2E)
-	d.Data(0x2E)
-	d.Data(0x37)
-	d.Data(0x3F)
-	d.Data(0x00)
-	d.Data(0x00)
-	d.Data(0x02)
-	d.Data(0x10)
-
-	d.Command(NORON)
-	time.Sleep(10 * time.Millisecond)
-	d.Command(DISPON)
-	time.Sleep(500 * time.Millisecond)
-
-	if cfg.Model == MINI80x160 {
-		d.Command(MADCTL)
-		d.Data(0xC0)
+	d.buf[0] = 0x05 // 16 bits per pixel
+	if bitsPerPixel[T]() == 12 {
+		d.buf[0] = 0x03
 	}
-
-	d.SetRotation(d.rotation)
-
-	d.blPin.High()
-}
-
-// Display does nothing, there's no buffer as it might be too big for some boards
-func (d *DeviceOf[T]) Display() error {
+	if err := d.Command(COLMOD, d.buf[:1]); err != nil {
+		return err
+	}
+	if err := d.InvertColors(d.Invert != (d.Model == MINI80x160)); err != nil {
+		return err
+	}
+	if err := d.setup(colorSetup); err != nil {
+		return err
+	}
+	if err := d.SetRotation(d.Rotation); err != nil {
+		return err
+	}
+	d.EnableBacklight(true)
 	return nil
 }
 
-// SetPixel sets a pixel in the screen
-func (d *DeviceOf[T]) SetPixel(x int16, y int16, c color.RGBA) {
-	w, h := d.Size()
-	if x < 0 || y < 0 || x >= w || y >= h {
-		return
-	}
-	d.FillRectangle(x, y, 1, 1, c)
-}
-
-// setWindow prepares the screen to be modified at a given rectangle
-func (d *DeviceOf[T]) setWindow(x, y, w, h int16) {
-	if d.rotation == drivers.Rotation0 || d.rotation == drivers.Rotation180 {
-		x += d.columnOffset
-		y += d.rowOffset
-	} else {
-		x += d.rowOffset
-		y += d.columnOffset
-	}
-	d.Tx([]uint8{CASET}, true)
-	d.Tx([]uint8{uint8(x >> 8), uint8(x), uint8((x + w - 1) >> 8), uint8(x + w - 1)}, false)
-	d.Tx([]uint8{RASET}, true)
-	d.Tx([]uint8{uint8(y >> 8), uint8(y), uint8((y + h - 1) >> 8), uint8(y + h - 1)}, false)
-	d.Command(RAMWR)
-}
-
-// SetScrollWindow sets an area to scroll with fixed top and bottom parts of the display
-func (d *DeviceOf[T]) SetScrollArea(topFixedArea, bottomFixedArea int16) {
-	// TODO: this code is broken, see the st7789 and ili9341 implementations for
-	// how to do this correctly.
-	d.Command(VSCRDEF)
-	d.Tx([]uint8{
-		uint8(topFixedArea >> 8), uint8(topFixedArea),
-		uint8(d.height - topFixedArea - bottomFixedArea>>8), uint8(d.height - topFixedArea - bottomFixedArea),
-		uint8(bottomFixedArea >> 8), uint8(bottomFixedArea)},
-		false)
-}
-
-// SetScroll sets the vertical scroll address of the display.
-func (d *DeviceOf[T]) SetScroll(line int16) {
-	d.Command(VSCRSADD)
-	d.Tx([]uint8{uint8(line >> 8), uint8(line)}, false)
-}
-
-// SpotScroll returns the display to its normal state
-func (d *DeviceOf[T]) StopScroll() {
-	d.Command(NORON)
-}
-
-// FillRectangle fills a rectangle at a given coordinates with a color
-func (d *DeviceOf[T]) FillRectangle(x, y, width, height int16, c color.RGBA) error {
-	k, i := d.Size()
-	if x < 0 || y < 0 || width <= 0 || height <= 0 ||
-		x >= k || (x+width) > k || y >= i || (y+height) > i {
-		return errors.New("rectangle coordinates outside display area")
-	}
-	d.setWindow(x, y, width, height)
-
-	d.batchData.FillSolidColor(pixel.NewColor[T](c.R, c.G, c.B))
-	i = width * height
-	for i > 0 {
-		if i >= d.batchLength {
-			d.Tx(d.batchData.RawBuffer(), false)
-		} else {
-			d.Tx(d.batchData.Rescale(int(i), 1).RawBuffer(), false)
+func (d *DeviceOf[T]) setup(table []byte) error {
+	for len(table) > 0 {
+		command, delay, end := table[0], table[1], 3+int(table[2])
+		if err := d.Command(command, table[3:end]); err != nil {
+			return err
 		}
-		i -= d.batchLength
+		time.Sleep(time.Duration(delay) * 10 * time.Millisecond)
+		table = table[end:]
 	}
 	return nil
 }
 
-// DrawRGBBitmap8 copies an RGB bitmap to the internal buffer at given coordinates
-//
-// Deprecated: use DrawBitmap instead.
-func (d *DeviceOf[T]) DrawRGBBitmap8(x, y int16, data []uint8, w, h int16) error {
-	k, i := d.Size()
-	if x < 0 || y < 0 || w <= 0 || h <= 0 ||
-		x >= k || (x+w) > k || y >= i || (y+h) > i {
-		return errOutOfBounds
-	}
-	d.setWindow(x, y, w, h)
-	d.Tx(data, false)
-	return nil
+func bitsPerPixel[T Color]() int {
+	var c T
+	return c.BitsPerPixel()
 }
 
-// DrawBitmap copies the bitmap to the internal buffer on the screen at the
-// given coordinates. It returns once the image data has been sent completely.
-func (d *DeviceOf[T]) DrawBitmap(x, y int16, bitmap pixel.Image[T]) error {
-	width, height := bitmap.Size()
-	return d.DrawRGBBitmap8(x, y, bitmap.RawBuffer(), int16(width), int16(height))
+type command[T Color] struct {
+	d    *DeviceOf[T]
+	code uint8
+	data []byte
 }
 
-// FillRectangle fills a rectangle at a given coordinates with a buffer
-func (d *DeviceOf[T]) FillRectangleWithBuffer(x, y, width, height int16, buffer []color.RGBA) error {
-	k, l := d.Size()
-	if x < 0 || y < 0 || width <= 0 || height <= 0 ||
-		x >= k || (x+width) > k || y >= l || (y+height) > l {
-		return errors.New("rectangle coordinates outside display area")
-	}
-	k = width * height
-	l = int16(len(buffer))
-	if k != l {
-		return errors.New("buffer length does not match with rectangle size")
-	}
+// Command sends a command and its data to the display.
+func (d *DeviceOf[T]) Command(code uint8, data []byte) error {
+	return spi.Do(&d.Conn, spi.Mode0, command[T]{d, code, data}, func(tx spi.Tx, c command[T]) error {
+		return c.d.command(tx, c.code, c.data)
+	})
+}
 
-	d.setWindow(x, y, width, height)
+func (d *DeviceOf[T]) command(tx spi.Tx, code uint8, data []byte) error {
+	d.DC.Set(false)
+	d.code[0] = code
+	if err := tx.Write(d.code[:]); err != nil {
+		return err
+	}
+	d.DC.Set(true)
+	return tx.Write(data)
+}
 
-	offset := int16(0)
-	for k > 0 {
-		for i := int16(0); i < d.batchLength; i++ {
-			if offset+i < l {
-				c := buffer[offset+i]
-				d.batchData.Set(int(i), 0, pixel.NewColor[T](c.R, c.G, c.B))
+type window[T Color] struct {
+	d          *DeviceOf[T]
+	x, y, w, h int16
+	data       []byte
+	repeat     int // number of pixels to send from the line buffer if data is nil
+}
+
+// draw sends a window and its pixels in one transaction.
+func (d *DeviceOf[T]) draw(w window[T]) error {
+	return spi.Do(&d.Conn, spi.Mode0, w, func(tx spi.Tx, w window[T]) error {
+		d := w.d
+		if err := d.setWindow(tx, w.x, w.y, w.w, w.h); err != nil {
+			return err
+		}
+		if err := d.command(tx, RAMWR, w.data); err != nil {
+			return err
+		}
+		for w.repeat > 0 {
+			n := min(w.repeat, d.pixels.Len())
+			if err := tx.Write(d.pixels.Rescale(n, 1).RawBuffer()); err != nil {
+				return err
 			}
+			w.repeat -= n
 		}
-		if k >= d.batchLength {
-			d.Tx(d.batchData.RawBuffer(), false)
-		} else {
-			d.Tx(d.batchData.Rescale(int(k), 1).RawBuffer(), false)
-		}
-		k -= d.batchLength
-		offset += d.batchLength
-	}
-	return nil
+		return nil
+	})
 }
 
-// DrawFastVLine draws a vertical line faster than using SetPixel
-func (d *DeviceOf[T]) DrawFastVLine(x, y0, y1 int16, c color.RGBA) {
-	if y0 > y1 {
-		y0, y1 = y1, y0
-	}
-	d.FillRectangle(x, y0, 1, y1-y0+1, c)
-}
-
-// DrawFastHLine draws a horizontal line faster than using SetPixel
-func (d *DeviceOf[T]) DrawFastHLine(x0, x1, y int16, c color.RGBA) {
-	if x0 > x1 {
-		x0, x1 = x1, x0
-	}
-	d.FillRectangle(x0, y, x1-x0+1, 1, c)
-}
-
-// FillScreen fills the screen with a given color
-func (d *DeviceOf[T]) FillScreen(c color.RGBA) {
-	if d.rotation == drivers.Rotation0 || d.rotation == drivers.Rotation180 {
-		d.FillRectangle(0, 0, d.width, d.height, c)
+// setWindow selects the rectangle that the next RAMWR fills.
+func (d *DeviceOf[T]) setWindow(tx spi.Tx, x, y, w, h int16) error {
+	if d.portrait() {
+		x += d.ColumnOffset
+		y += d.RowOffset
 	} else {
-		d.FillRectangle(0, 0, d.height, d.width, c)
+		x += d.RowOffset
+		y += d.ColumnOffset
 	}
-}
-
-// Rotation returns the currently configured rotation.
-func (d *DeviceOf[T]) Rotation() drivers.Rotation {
-	return d.rotation
-}
-
-// SetRotation changes the rotation of the device (clock-wise)
-func (d *DeviceOf[T]) SetRotation(rotation drivers.Rotation) error {
-	d.rotation = rotation
-	madctl := uint8(0)
-	switch rotation % 4 {
-	case drivers.Rotation0:
-		madctl = MADCTL_MX | MADCTL_MY
-	case drivers.Rotation90:
-		madctl = MADCTL_MY | MADCTL_MV
-	case drivers.Rotation180:
-		// nothing to do
-	case drivers.Rotation270:
-		madctl = MADCTL_MX | MADCTL_MV
+	d.setRange(x, w)
+	if err := d.command(tx, CASET, d.buf[:]); err != nil {
+		return err
 	}
-	if d.isBGR {
-		madctl |= MADCTL_BGR
-	}
-	d.Command(MADCTL)
-	d.Data(madctl)
-	return nil
+	d.setRange(y, h)
+	return d.command(tx, RASET, d.buf[:])
 }
 
-// Command sends a command to the display
-func (d *DeviceOf[T]) Command(command uint8) {
-	d.Tx([]byte{command}, true)
+func (d *DeviceOf[T]) setRange(start, length int16) {
+	end := start + length - 1
+	d.buf = [4]byte{uint8(start >> 8), uint8(start), uint8(end >> 8), uint8(end)}
 }
 
-// Command sends a data to the display
-func (d *DeviceOf[T]) Data(data uint8) {
-	d.Tx([]byte{data}, false)
+func (d *DeviceOf[T]) portrait() bool {
+	return d.Rotation%2 == 0
 }
 
-// Tx sends data to the display
-func (d *DeviceOf[T]) Tx(data []byte, isCommand bool) {
-	d.dcPin(!isCommand)
-	d.bus.Tx(data, nil)
+func (d *DeviceOf[T]) contains(x, y, width, height int16) bool {
+	w, h := d.Size()
+	return x >= 0 && y >= 0 && width > 0 && height > 0 &&
+		int(x)+int(width) <= int(w) && int(y)+int(height) <= int(h)
 }
 
 // Size returns the current size of the display.
 func (d *DeviceOf[T]) Size() (w, h int16) {
-	if d.rotation == drivers.Rotation0 || d.rotation == drivers.Rotation180 {
-		return d.width, d.height
+	if d.portrait() {
+		return d.Width, d.Height
 	}
-	return d.height, d.width
+	return d.Height, d.Width
 }
 
-// EnableBacklight enables or disables the backlight
-func (d *DeviceOf[T]) EnableBacklight(enable bool) {
-	if enable {
-		d.blPin.High()
-	} else {
-		d.blPin.Low()
-	}
+// Display does nothing, because the driver has no frame buffer.
+func (d *DeviceOf[T]) Display() error {
+	return nil
 }
 
-// Set the sleep mode for this LCD panel. When sleeping, the panel uses a lot
-// less power. The LCD won't display an image anymore, but the memory contents
-// will be kept.
-func (d *DeviceOf[T]) Sleep(sleepEnabled bool) error {
-	if sleepEnabled {
-		// Shut down LCD panel.
-		d.Command(SLPIN)
-		time.Sleep(5 * time.Millisecond) // 5ms required by the datasheet
-	} else {
-		// Turn the LCD panel back on.
-		d.Command(SLPOUT)
-		// The st7735 datasheet says it is necessary to wait 120ms before
-		// sending another command.
-		time.Sleep(120 * time.Millisecond)
+// SetPixel sets a pixel. It ignores a position outside the display.
+func (d *DeviceOf[T]) SetPixel(x, y int16, c color.RGBA) {
+	d.FillRectangle(x, y, 1, 1, c)
+}
+
+// FillRectangle fills a rectangle with a color.
+func (d *DeviceOf[T]) FillRectangle(x, y, width, height int16, c color.RGBA) error {
+	if !d.contains(x, y, width, height) {
+		return errOutOfBounds
+	}
+	d.pixels.FillSolidColor(pixel.NewColor[T](c.R, c.G, c.B))
+	return d.draw(window[T]{d: d, x: x, y: y, w: width, h: height, repeat: int(width) * int(height)})
+}
+
+// FillRectangleWithBuffer fills a rectangle with the colors in buffer.
+func (d *DeviceOf[T]) FillRectangleWithBuffer(x, y, width, height int16, buffer []color.RGBA) error {
+	if !d.contains(x, y, width, height) {
+		return errOutOfBounds
+	}
+	if len(buffer) != int(width)*int(height) {
+		return errBufferSize
+	}
+	for ; height > 0; height-- {
+		line := d.pixels.Rescale(int(width), 1)
+		for i, c := range buffer[:width] {
+			line.Set(i, 0, pixel.NewColor[T](c.R, c.G, c.B))
+		}
+		if err := d.draw(window[T]{d: d, x: x, y: y, w: width, h: 1, data: line.RawBuffer()}); err != nil {
+			return err
+		}
+		buffer = buffer[width:]
+		y++
 	}
 	return nil
 }
 
-// InverColors inverts the colors of the screen
-func (d *DeviceOf[T]) InvertColors(invert bool) {
-	if invert {
-		d.Command(INVON)
-	} else {
-		d.Command(INVOFF)
+// DrawBitmap copies the bitmap to the display. It returns after all data is sent.
+func (d *DeviceOf[T]) DrawBitmap(x, y int16, bitmap pixel.Image[T]) error {
+	width, height := bitmap.Size()
+	if !d.contains(x, y, int16(width), int16(height)) {
+		return errOutOfBounds
+	}
+	return d.draw(window[T]{d: d, x: x, y: y, w: int16(width), h: int16(height), data: bitmap.RawBuffer()})
+}
+
+// DrawFastVLine draws a vertical line faster than SetPixel.
+func (d *DeviceOf[T]) DrawFastVLine(x, y0, y1 int16, c color.RGBA) error {
+	if y0 > y1 {
+		y0, y1 = y1, y0
+	}
+	return d.FillRectangle(x, y0, 1, y1-y0+1, c)
+}
+
+// DrawFastHLine draws a horizontal line faster than SetPixel.
+func (d *DeviceOf[T]) DrawFastHLine(x0, x1, y int16, c color.RGBA) error {
+	if x0 > x1 {
+		x0, x1 = x1, x0
+	}
+	return d.FillRectangle(x0, y, x1-x0+1, 1, c)
+}
+
+// FillScreen fills the display with a color.
+func (d *DeviceOf[T]) FillScreen(c color.RGBA) error {
+	w, h := d.Size()
+	return d.FillRectangle(0, 0, w, h, c)
+}
+
+// SetRotation changes the rotation of the display, clockwise.
+func (d *DeviceOf[T]) SetRotation(rotation drivers.Rotation) error {
+	d.Rotation = rotation % 4
+	d.buf[0] = [4]uint8{
+		drivers.Rotation0:   MADCTL_MX | MADCTL_MY,
+		drivers.Rotation90:  MADCTL_MY | MADCTL_MV,
+		drivers.Rotation180: 0,
+		drivers.Rotation270: MADCTL_MX | MADCTL_MV,
+	}[d.Rotation]
+	if d.SwapRedBlue != (d.Model == MINI80x160) {
+		d.buf[0] |= MADCTL_BGR
+	}
+	return d.Command(MADCTL, d.buf[:1])
+}
+
+// EnableBacklight enables or disables the backlight.
+func (d *DeviceOf[T]) EnableBacklight(enable bool) {
+	if d.Backlight != nil {
+		d.Backlight.Set(enable)
 	}
 }
 
-// IsBGR changes the color mode (RGB/BGR)
-func (d *DeviceOf[T]) IsBGR(bgr bool) {
-	d.isBGR = bgr
+// Sleep sets the sleep mode of the panel. The panel uses less power and shows
+// no image, but it retains the contents of its memory.
+func (d *DeviceOf[T]) Sleep(sleepEnabled bool) error {
+	code, delay := uint8(SLPOUT), 120*time.Millisecond
+	if sleepEnabled {
+		code, delay = SLPIN, 5*time.Millisecond
+	}
+	err := d.Command(code, nil)
+	time.Sleep(delay) // required before the next command
+	return err
+}
+
+// InvertColors inverts the colors of the display.
+func (d *DeviceOf[T]) InvertColors(invert bool) error {
+	if invert {
+		return d.Command(INVON, nil)
+	}
+	return d.Command(INVOFF, nil)
 }

@@ -8,7 +8,7 @@
 tinygo build -size short -o ./build/test.hex -target=feather-rp2040 ./examples/adafruit4650
 tinygo build -size short -o ./build/test.hex -target=itsybitsy-m0 ./examples/adt7410/main.go
 tinygo build -size short -o ./build/test.hex -target=itsybitsy-m0 ./examples/adxl345/main.go
-tinygo build -size short -o ./build/test.hex -target=pybadge ./examples/amg88xx
+tinygo build -size short -o ./build/test.hex -target=pico ./examples/amg88xx
 tinygo build -size short -o ./build/test.hex -target=itsybitsy-m0 ./examples/apa102/main.go
 tinygo build -size short -o ./build/test.hex -target=nano-33-ble ./examples/apds9960/proximity/main.go
 tinygo build -size short -o ./build/test.hex -target=itsybitsy-m0 ./examples/apa102/itsybitsy-m0/main.go
@@ -91,7 +91,7 @@ tinygo build -size short -o ./build/test.hex -target=xiao-ble ./examples/ssd1306
 tinygo build -size short -o ./build/test.hex -target=xiao-rp2040 ./examples/ssd1306/
 tinygo build -size short -o ./build/test.hex -target=thumby ./examples/ssd1306/
 tinygo build -size short -o ./build/test.hex -target=microbit ./examples/ssd1331/main.go
-tinygo build -size short -o ./build/test.hex -target=microbit ./examples/st7735/main.go
+tinygo build -size short -o ./build/test.hex -target=pico ./examples/st7735/main.go
 tinygo build -size short -o ./build/test.hex -target=microbit ./examples/st7789/main.go
 tinygo build -size short -o ./build/test.hex -target=waveshare-rp2040-pizero ./examples/st7789/waveshare-1in3-lcd-hat/
 tinygo build -size short -o ./build/test.hex -target=circuitplay-express ./examples/thermistor/main.go

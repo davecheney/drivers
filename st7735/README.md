@@ -1,9 +1,20 @@
 # ST7735 driver
 
-There are multiple devices using the ST7735 chip, and there are multiple versions ST7735B, ST7735R & ST7735S. Two apparently identical displays might have different configurations. The most common issues are:
+Many displays use the ST7735 chip, and there are several versions (ST7735B, ST7735R and ST7735S). Two displays that look identical can need different settings. Set these fields of `st7735.Device`:
 
-* Colors are inverted (black is white and viceversa), invert the colors with display.InvertColors(true)
-* Colors are not right (red is blue and viceversa, but green is ok), some displays uses BRG instead of RGB for defining colors, change the mode with display.IsBGR(true)
-* There is noise/snow/confetti in the screen, probably rows and columns offsets are wrong, configure them with st7735.Config{RowOffset:XX, ColumnOffset:YY}
+| Problem | Field |
+|---|---|
+| Black is white, and white is black | `Invert: true` |
+| Red is blue, and blue is red | `SwapRedBlue: true` |
+| There is noise at the edges | `ColumnOffset` and `RowOffset` |
 
-If nothing of the above works, your device may need a different boot-up process.
+With the REPL command `lcd` of `examples/st7735`, you can try some settings before you change the program:
+
+| Command | Effect |
+|---|---|
+| `lcd cmd 21` | Invert the colors |
+| `lcd cmd 20` | Do not invert the colors |
+| `lcd cmd 36 c8` | Swap red and blue, with rotation 0 |
+| `lcd cmd 36 c0` | Do not swap red and blue, with rotation 0 |
+
+If this does not correct the problem, your display can need a different setup sequence.

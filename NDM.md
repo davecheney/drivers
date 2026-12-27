@@ -1,13 +1,13 @@
 # New driver model: GPIO, SPI, REPL and DWC2 USB host
 
-Status: draft 14, 2026-12-27. This is the design for the `ndm` branch.
+Status: draft 15, 2026-12-27. This is the design for the `ndm` branch.
 
 | Package | State |
 |---|---|
 | `gpio` | RP2040 output pins |
-| `repl` | `Output` and `SPI` commands |
+| `repl` | `Output`, `SPI` and `Display` commands |
 | `spi` | RP2040 controller and `Do` |
-| `st7735` | Not started, the driver is the upstream one |
+| `st7735` | Uses `spi.Conn` and `gpio.Output` |
 | `usbhost` | Not started |
 
 ## Goal
@@ -236,7 +236,7 @@ The prototype has output pins only. It has no inputs, pulls, interrupts or open-
 | Clock speed and mode | `SPIConfig` | The device on the bus |
 
 - **The speed and the mode apply to the whole bus.** Two devices with different modes cannot share it, unless the program configures it again for each one.
-- **There is no transaction.** Each driver must set its own CS pin. `st7735` stores its CS pin and never sets it.
+- **There is no transaction.** Each driver must set its own CS pin. The upstream `st7735` stores its CS pin and never sets it.
 
 ### The parts
 
@@ -320,6 +320,16 @@ A CS pin that is a package variable is inactive before `main` runs. So a device 
 ### Not solved
 
 - **SD cards.** They need clock pulses with CS inactive when they start, and `Do` does not permit that.
+
+### ST7735
+
+`st7735.Device` is the first driver that uses `Conn`. All its configuration is in exported fields, and a zero size means the default of the model.
+
+- **Each drawing operation is one transaction.** It contains the window commands and all pixels.
+- **Drawing does not allocate memory.** `Start` allocates a buffer for one line.
+- **All methods return the errors of the bus,** except `SetPixel`, because `drivers.Displayer` has no result for it.
+- **The cost is small.** The test pattern uses 8676 bytes of flash at `-opt=z`, against 8112 with the upstream driver and `machine.SPI`.
+- **The scroll methods are not in this version.** The upstream code has a note that they are broken.
 
 ## REPL
 
@@ -418,7 +428,7 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 1. `gpio` with the RP2040 output pin. This is complete.
 2. `repl` with the `Output` command. This is complete.
 3. `spi` with the RP2040 controller, a fake bus for unit tests, and a REPL command that sends bytes in one transaction.
-4. `st7735`, changed to use `spi.Conn` and `gpio.Output`.
+4. `st7735`, changed to use `spi.Conn` and `gpio.Output`. This is written and needs the hardware check.
 5. USB host, in these steps:
 
 | Step | Work | Result |
@@ -439,9 +449,29 @@ The host tests use fakes. These checks need a `pico`.
 | `examples/spi` | nothing on GP16, logic analyser on GP17, GP18, GP19 | One transaction: CS (GP17) is low for all three bytes, and the clock (GP18) is not above 1 MHz |
 
 - **CS must be high from startup until the first command,** and must not go high before the last clock edge.
-- **`Write` with more than 8 bytes needs a check on hardware.** No example does this yet. The receive FIFO overflows by design, and QEMU does not model that. The next `Transfer` must return correct data.
+- **`Write` with more than 8 bytes needs a check on hardware.** The receive FIFO overflows by design, and QEMU does not model that. `examples/st7735` does this.
 
 The other PL022 transfer code ran on QEMU's `lm3s6965evb` machine in loopback mode, and passed.
+
+If the USB serial port does not appear, build with `-serial=uart` and use GP0 (TX) and GP1 (RX).
+
+### ST7735
+
+`examples/st7735` uses these pins. CS, SCK and SDA are for SPI0.
+
+| Pin | CS | SCK | SDA | DC | RESET | Backlight |
+|---|---|---|---|---|---|---|
+| GP | 17 | 18 | 19 | 20 | 21 | 22 |
+
+| Check | Expected result |
+|---|---|
+| Start | The backlight is off until the end of the setup, for about 1.3 seconds |
+| Pattern | A black screen. The corners are red (top left), green (top right), blue (bottom left) and white (bottom right) |
+| Edges | No noise, and each corner square touches two edges |
+| `lcd fill ff0000` | A red screen |
+| `lcd rotate 1`, then `lcd rect 0 0 20 20 00ff00` | A green square in the top left corner, with the display turned 90 degrees |
+
+If the colors or the edges are not correct, the panel needs other settings. `st7735/README.md` has a table. Record the settings of the panel here.
 
 ## Related work
 

@@ -2,8 +2,12 @@ package repl
 
 import (
 	"errors"
+	"fmt"
+	"image/color"
+	"strings"
 	"testing"
 
+	"tinygo.org/x/drivers"
 	"tinygo.org/x/drivers/spi"
 )
 
@@ -101,6 +105,52 @@ func TestSPI(t *testing.T) {
 		r.Poll()
 		if string(port.out) != test.out {
 			t.Errorf("output is %q, want %q", port.out, test.out)
+		}
+	}
+}
+
+type fakeScreen struct {
+	log string
+}
+
+func (s *fakeScreen) Size() (w, h int16) { return 128, 160 }
+
+func (s *fakeScreen) FillRectangle(x, y, width, height int16, c color.RGBA) error {
+	s.log += fmt.Sprint("fill ", x, y, width, height, c)
+	return nil
+}
+
+func (s *fakeScreen) SetRotation(rotation drivers.Rotation) error {
+	s.log += fmt.Sprint("rotate ", rotation)
+	return nil
+}
+
+func (s *fakeScreen) Command(code uint8, data []byte) error {
+	s.log += fmt.Sprintf("command %x %x", code, data)
+	return nil
+}
+
+func TestDisplay(t *testing.T) {
+	for _, test := range []struct{ in, log string }{
+		{"fill ff8001", "fill 0 0 128 160 {255 128 1 255}"},
+		{"rect 1 2 3 4 0000ff", "fill 1 2 3 4 {0 0 255 255}"},
+		{"rotate 3", "rotate 3"},
+		{"cmd 36 c8", "command 36 c8"},
+		{"cmd 21", "command 21 "},
+		{"", ""},
+		{"fill", ""},
+		{"fill ff", ""},
+		{"fill red", ""},
+		{"rect 1 2 3 ff0000", ""},
+		{"rect 1 2 x 4 ff0000", ""},
+		{"rotate 4", ""},
+		{"cmd 100", ""},
+		{"spin 1", ""},
+	} {
+		s := &fakeScreen{}
+		err := Display("lcd", s).Run(nil, strings.Fields(test.in))
+		if s.log != test.log || (err == ErrUsage) != (test.log == "") {
+			t.Errorf("%q: log is %q, error is %v, want %q", test.in, s.log, err, test.log)
 		}
 	}
 }

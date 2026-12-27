@@ -12,18 +12,11 @@ func SPI(name string, conn *spi.Conn, mode spi.Mode) Command {
 		Name:  name,
 		Usage: "<hex byte>...",
 		Run: func(out Port, args []string) error {
-			if len(args) == 0 {
+			data, err := parseBytes(args)
+			if err != nil || len(data) == 0 {
 				return ErrUsage
 			}
-			data := make([]byte, len(args))
-			for i, arg := range args {
-				b, err := strconv.ParseUint(arg, 16, 8)
-				if err != nil {
-					return ErrUsage
-				}
-				data[i] = byte(b)
-			}
-			err := spi.Do(conn, mode, data, func(tx spi.Tx, data []byte) error {
+			err = spi.Do(conn, mode, data, func(tx spi.Tx, data []byte) error {
 				return tx.Transfer(data, data)
 			})
 			if err != nil {
@@ -38,4 +31,17 @@ func SPI(name string, conn *spi.Conn, mode spi.Mode) Command {
 			return err
 		},
 	}
+}
+
+// parseBytes parses one hexadecimal byte for each argument.
+func parseBytes(args []string) ([]byte, error) {
+	data := make([]byte, len(args))
+	for i, arg := range args {
+		b, err := strconv.ParseUint(arg, 16, 8)
+		if err != nil {
+			return nil, ErrUsage
+		}
+		data[i] = byte(b)
+	}
+	return data, nil
 }

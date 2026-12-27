@@ -1,28 +1,40 @@
 package main
 
 import (
+	"device/rp"
 	"image/color"
 	"machine"
 
-	"tinygo.org/x/drivers/st7735"
-
+	"tinygo.org/x/drivers"
 	"tinygo.org/x/drivers/amg88xx"
+	"tinygo.org/x/drivers/gpio"
+	"tinygo.org/x/drivers/spi"
+	"tinygo.org/x/drivers/st7735"
+)
+
+var (
+	bus spi.Bus = spi.NewPL022(rp.SPI0, 18, 19, spi.NoPin)
+
+	display = &st7735.Device{
+		Conn: spi.Conn{
+			Bus:       bus,
+			CS:        gpio.NewOutput(17, gpio.ActiveLow),
+			Frequency: 8_000_000,
+		},
+		DC:        gpio.NewOutput(20, gpio.ActiveHigh),
+		Reset:     gpio.NewOutput(21, gpio.ActiveLow),
+		Backlight: gpio.NewOutput(22, gpio.ActiveHigh),
+		Rotation:  drivers.Rotation90,
+	}
 )
 
 func main() {
+	machine.I2C0.Configure(machine.I2CConfig{})
 
-	machine.SPI1.Configure(machine.SPIConfig{
-		SCK:       machine.SPI1_SCK_PIN,
-		SDO:       machine.SPI1_SDO_PIN,
-		SDI:       machine.SPI1_SDI_PIN,
-		Frequency: 8000000,
-	})
-	machine.I2C0.Configure(machine.I2CConfig{SCL: machine.SCL_PIN, SDA: machine.SDA_PIN})
-
-	display := st7735.New(machine.SPI1, machine.TFT_RST, machine.TFT_DC, machine.TFT_CS, machine.TFT_LITE)
-	display.Configure(st7735.Config{
-		Rotation: st7735.ROTATION_90,
-	})
+	if err := display.Start(); err != nil {
+		println("failed to start display:", err.Error())
+		return
+	}
 	display.FillScreen(color.RGBA{0, 0, 0, 255})
 
 	camera := amg88xx.New(machine.I2C0)
@@ -52,7 +64,7 @@ func main() {
 						value = 432
 					}
 				}
-				// show the image on the PyBadge's display
+				// show the image on the display
 				display.FillRectangle(16+i*16, j*16, 16, 16, colors[value])
 			}
 		}
