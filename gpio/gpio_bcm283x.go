@@ -8,6 +8,7 @@ import (
 	"unsafe"
 
 	"tinygo.org/x/drivers/internal/ascii"
+	"tinygo.org/x/drivers/internal/bcm283x"
 )
 
 // SoC is the Bank of the pins of the chip. Two CPU cores must not call Output
@@ -27,14 +28,14 @@ func (SoC) Output(pin uint8, p Polarity) Output {
 	out := OutputPin(newPin(pin, p))
 	// The level comes first, so that the pin does not have an incorrect level.
 	out.Set(false)
-	setFunction(pin, 1)
+	bcm283x.SetFunction(pin, bcm283x.FunctionOutput)
 	return out
 }
 
 // Input implements Bank. It does not change the pull of the pin.
 func (SoC) Input(pin uint8, p Polarity) Input {
 	in := InputPin(newPin(pin, p))
-	setFunction(pin, 0)
+	bcm283x.SetFunction(pin, bcm283x.FunctionInput)
 	return in
 }
 
@@ -64,10 +65,6 @@ func newPin(pin uint8, p Polarity) uint8 {
 		pin |= activeLow
 	}
 	return pin
-}
-
-func setFunction(pin uint8, value uint32) {
-	registers().GPFSEL[pin/10].ReplaceBits(value, 7, pin%10*3)
 }
 
 // OutputPin is an output pin of the chip.

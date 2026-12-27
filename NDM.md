@@ -1,6 +1,6 @@
 # New driver model: GPIO, SPI, I2C, REPL and DWC2 USB host
 
-Status: draft 32, 2026-12-27. This is the design for the `ndm` branch.
+Status: draft 33, 2026-12-27. This is the design for the `ndm` branch.
 
 | Package | State |
 |---|---|
@@ -16,7 +16,8 @@ Status: draft 32, 2026-12-27. This is the design for the `ndm` branch.
 | `usbhid`, `usbmsc` | Keyboard, mouse and disk |
 | `encoders` | A rotary encoder on two `gpio.Interrupt` pins |
 | `eth` | The LAN9512 and LAN9514 of the Raspberry Pi |
-| `sdhcd`, `cyw43` | Design only. See [SDIO](#sdio) |
+| `sdhcd` | The SDHCI controller of the BCM283x, and the registers of SDIO devices. No data yet. See [SDIO](#sdio) |
+| `cyw43` | Design only |
 | `sdcard`, `block` | Design only, not agreed, on hold. See [Storage](#storage) |
 | `framebuffer` | The BCM283x and the BCM2711 |
 
@@ -623,7 +624,7 @@ This comparison uses the same compiler (0.46.0-dev), Lorenz loop, trail of 80 po
 
 ## SDIO
 
-This part is a design, and there is no code. The first SDIO device is the Wi-Fi chip of the Zero W and the 3B.
+The first SDIO device is the Wi-Fi chip of the Zero W and the 3B. Step 1 of this design is written, and needs the hardware checks.
 
 ### The class is the controller
 
@@ -667,14 +668,14 @@ type Controller interface {
 type Command struct {
 	Index    uint8
 	Argument uint32
-	Response Response // none, short, or short without a CRC
+	NoCRC    bool // the reply has no index and no CRC, for example the reply to CMD5
 	Reply    uint32
 }
 ```
 
 - **`Start` resets the controller.** The functions that open a device call it, so a program does not.
 - **`SetBus` selects the fastest frequency that is not more than the request.**
-- **`Command` has no data in step 1.** Step 2 adds it, together with the first command that needs it. A memory card also needs a response of 136 bits.
+- **`Command` has no data in step 1.** Step 2 adds it, together with the first command that needs it. A memory card also needs commands without a reply, and a reply of 136 bits.
 
 ### SDIO devices
 
@@ -699,8 +700,8 @@ These functions use only `Send` and `SetBus`, so they are the same for all contr
 
 | Command | Function |
 |---|---|
-| CMD5, argument 0 | Asks for the voltages and the number of functions. No reply means that there is no device |
-| CMD5, 3.2 V to 3.4 V | Repeats until the device is ready, for up to 1 second |
+| CMD5, argument 0 | Asks for the voltages and the number of functions. It repeats until there is a reply, because the device needs time after its power is on |
+| CMD5, 3.2 V to 3.4 V | Repeats until the device is ready. The two parts together have up to 1 second |
 | CMD3 | The device selects its address |
 | CMD7 | Selects the device |
 | CMD52 | Reads the pointer at registers `0x09` to `0x0b`, and then the vendor and the product |
@@ -722,7 +723,7 @@ var wifi = &cyw43.Device{
 
 - **The registers accept only accesses of 32 bits.**
 - **Two writes must be at least two SD clock cycles apart.** If they are closer, the controller can lose the second one. This is 5 us at 400 kHz. The data register does not have this problem.
-- **The driver asks the firmware for the clock of the controller,** with tag `0x30002`. It calculates the divider from this value.
+- **The driver asks the firmware to turn the controller on,** with tag `0x28001`, and for its clock, with tag `0x30002`. It calculates the divider from this value.
 - **`Start` sets the function and the pull of the pins.**
 
 These facts are from `drivers/mmc/bcm2835_sdhci.c` in U-Boot and the device trees of Linux.
@@ -738,12 +739,12 @@ These facts are from `drivers/mmc/bcm2835_sdhci.c` in U-Boot and the device tree
 ### Tests for step 1
 
 - **Host tests** use a simulated SDIO device. It refuses a command in the incorrect order, and it is busy for the first replies to CMD5.
-- **QEMU** has the controller and no SDIO device. `Open` must return an error, and must not wait forever.
+- **QEMU** has the controller and no SDIO device. The driver sent commands to an SD card there, and the replies were correct. `Open` returned an error after 1 second.
 - **`examples/sdio`** switches the power off and on, opens the device, and prints its vendor, product and number of functions. The expected ID on both boards is `02d0:a9a6`.
 
 ### Not solved
 
-1. **Does the firmware of the Pi start the 32 kHz clock?** Step 1 shows this. If the ID is not correct or there is no reply, the driver must start the clock.
+1. **Does the firmware of the Pi start the 32 kHz clock?** Step 1 shows this. If the ID is not correct or there is no reply, the driver must start the clock. The example connects GPIO43 on the Zero W, as Linux does.
 2. **Can `cyw43` use the protocol code of `soypat/cyw43439`?** That driver is for the chip of the Pico W, on SPI.
 3. **Where does the firmware come from?** The BCM43430 needs a file of about 400 KB, and a file with the settings of the board.
 
@@ -1156,6 +1157,8 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 | `eth`, `videocore.go` | The MAC address of the board | BCM2835, BCM2836, BCM2837, BCM2711 |
 | `framebuffer` | `Buffer`, `Flush`, and one file for each controller | BCM2835, BCM2836, BCM2837, BCM2711 |
 | `console` | Text on a `Buffer`, with a font from `tinyfont` | all |
+| `sdhcd` | `Controller`, `Open`, and the registers of a device | all |
+| `sdhcd`, `sdhci_bcm283x.go` | The controller driver | BCM2835, BCM2836, BCM2837 |
 | `encoders` | `Quadrature`, a rotary encoder | all, with pins that implement `gpio.Interrupt` |
 | `examples/console` | A REPL on a monitor | `beaglebone-black` |
 | `examples/gpio` | Blink | `pico` |
@@ -1164,6 +1167,7 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 | `examples/macropad-rp2040-synth` | A small synthesizer | `macropad-rp2040` |
 | `examples/usbhcd` | Prints keys, mouse motion and the start of a disk | the four boards |
 | `examples/eth` | A web server that gets its address with DHCP | the 1B, 2B and 3B |
+| `examples/sdio` | Prints the ID of the Wi-Fi chip | the Zero W and the 3B |
 | `examples/framebuffer` | Colour bars, and a zoom into the Mandelbrot set | the four boards and the Pi 4B |
 
 - **`gpio` is the first package.** It receives a new chip family or a new feature only when another driver in the fork needs it.
@@ -1191,7 +1195,7 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 | 3 | Split transactions. They need the hardware checks | Keyboard and mouse on the Pi 1B, 2B and 3B |
 
 10. `eth` with the LAN95xx driver. This is written and needs the hardware checks.
-11. `sdhcd` and Wi-Fi, in the steps of [SDIO](#sdio). Only the design is written.
+11. `sdhcd` and Wi-Fi, in the steps of [SDIO](#sdio). Step 1 is written and needs the hardware checks.
 
 ## Hardware checks
 
@@ -1242,6 +1246,7 @@ The programs start from a 32-bit U-Boot, on the boot partition of the SD card. T
 | `framebuffer/mandelbrot`, four cores | 2B, 3B, 4B | `tinygo build -target=raspberrypi-3b -scheduler=cores -gc=leaking -opt=2 -o mandel4.elf ./examples/framebuffer/mandelbrot` |
 | `usbhcd` | Zero W, 1B, 2B, 3B | `tinygo build -target=raspberrypi-3b -o usb.elf ./examples/usbhcd` |
 | `eth` | 1B, 2B, 3B | `tinygo build -target=raspberrypi-3b -o eth.elf ./examples/eth` |
+| `sdio` | Zero W, 3B | `tinygo build -target=raspberrypi-3b -o sdio.elf ./examples/sdio` |
 
 Copy the ELF file to the boot partition. Then stop the automatic boot and start the program from the U-Boot prompt:
 
@@ -1372,6 +1377,20 @@ A 128x64 SPI module on a `pico` needs one more check, because of the note in the
 | Open the address in a browser, and load the page 20 times | The number of the request increases |
 | Remove the cable for five seconds, and connect it again | `link false`, and then the same lines as at the start |
 | Connect to a port that has only 10 Mb/s or half duplex | `ping` loses no packets |
+
+### SDIO
+
+`examples/sdio` needs no connections. Start it from the SD card, and write down the line that it prints.
+
+| Line | Meaning |
+|---|---|
+| `02d0:a9a6, functions: 2` | Correct. The number of functions can be different |
+| `sd: no reply` | The chip has no power or no 32 kHz clock, or a pin is not correct |
+| `sd: reply is not correct` | The clock or the pull of a pin is not correct |
+| `sd: device is not ready` | The chip has power, but the 32 kHz clock is possibly off |
+| `sd: controller does not respond` | The controller has no power or no clock |
+
+Start it 10 times. The result must be the same each time.
 
 ### PICO-8
 
