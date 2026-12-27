@@ -6,11 +6,11 @@ import "tinygo.org/x/drivers/framebuffer"
 
 // renderer draws without goroutines. TinyGo has no goroutines on the BCM2835.
 type renderer struct {
-	fb    *framebuffer.Buffer[uint32]
+	fb    *framebuffer.Buffer[pixel]
 	iters []int32
 }
 
-func newRenderer(fb *framebuffer.Buffer[uint32]) *renderer {
+func newRenderer(fb *framebuffer.Buffer[pixel]) *renderer {
 	return &renderer{fb, newIters(fb)}
 }
 

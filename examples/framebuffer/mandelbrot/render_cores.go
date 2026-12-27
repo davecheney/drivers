@@ -12,13 +12,13 @@ import (
 
 // renderer draws with one goroutine for each CPU core.
 type renderer struct {
-	fb      *framebuffer.Buffer[uint32]
+	fb      *framebuffer.Buffer[pixel]
 	views   chan view
 	nextRow atomic.Int32
 	done    sync.WaitGroup
 }
 
-func newRenderer(fb *framebuffer.Buffer[uint32]) *renderer {
+func newRenderer(fb *framebuffer.Buffer[pixel]) *renderer {
 	r := &renderer{fb: fb, views: make(chan view)}
 	for range runtime.NumCPU() {
 		go r.work()

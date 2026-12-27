@@ -1,4 +1,4 @@
-// This example zooms into the Mandelbrot set on a Raspberry Pi. The fastest build for the 3B and 4B
+// This example zooms into the Mandelbrot set on a Raspberry Pi or a BeagleBone Black. The fastest build for the 3B and 4B
 // uses -scheduler=cores -gc=leaking -opt=2, and draws on each CPU core.
 //
 // Adapted from rp2-pio/examples/picovgamandel in github.com/tinygo-org/pio.
@@ -41,7 +41,7 @@ type view struct {
 }
 
 func main() {
-	fb, err := framebuffer.OpenVideoCore[uint32](0, 0)
+	fb, err := open()
 	if err != nil {
 		println("open:", err.Error())
 		return
@@ -83,19 +83,19 @@ func main() {
 }
 
 // newIters returns the memory that drawRow needs.
-func newIters(fb *framebuffer.Buffer[uint32]) []int32 { return make([]int32, (fb.Width+7)&^7) }
+func newIters(fb *framebuffer.Buffer[pixel]) []int32 { return make([]int32, (fb.Width+7)&^7) }
 
-func drawRow(fb *framebuffer.Buffer[uint32], v view, py int, iters []int32) {
+func drawRow(fb *framebuffer.Buffer[pixel], v view, py int, iters []int32) {
 	escapeRow(iters, v.x0, v.scale, v.y0+float64(py)*v.scale, v.iter)
 	row := fb.Pix[py*fb.Stride:][:fb.Width]
 	for px := range row {
-		row[px] = palette(int(iters[px]), v.iter)
+		row[px] = newPixel(palette(int(iters[px]), v.iter))
 	}
 	framebuffer.Flush(row)
 }
 
 // palette leaves points in the set black and cycles the rest through three
-// ramps.
+// ramps. The result is 0xrrggbb.
 func palette(iter, maxIter int) uint32 {
 	if iter >= maxIter {
 		return 0
