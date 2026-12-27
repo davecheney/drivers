@@ -1,0 +1,454 @@
+# New driver model: GPIO, SPI, REPL and DWC2 USB host
+
+Status: draft 14, 2026-12-27. This is the design for the `ndm` branch.
+
+| Package | State |
+|---|---|
+| `gpio` | RP2040 output pins |
+| `repl` | `Output` and `SPI` commands |
+| `spi` | RP2040 controller and `Do` |
+| `st7735` | Not started, the driver is the upstream one |
+| `usbhost` | Not started |
+
+## Goal
+
+This design has four parts. The three driver parts use the same rules for construction and `Start`.
+
+- **A GPIO output pin** is the small proof. It shows that a driver behind an interface can cost the same as `machine.Pin`.
+- **An SPI bus with an ST7735 display** shows how a device uses a bus.
+- **A REPL** operates the devices from a serial terminal, for experiments.
+- **USB host** is the main work.
+
+A TinyGo program can use a keyboard, a mouse and a disk on the USB port of these boards:
+
+| Board | Chip | Path to the USB ports |
+|---|---|---|
+| Zero W | BCM2835 | DWC2 directly |
+| Pi 1B | BCM2835 | DWC2, then a LAN9512 hub |
+| Pi 2B | BCM2836 | DWC2, then a LAN9514 hub |
+| Pi 3B | BCM2837 | DWC2, then a LAN9514 hub |
+
+All four use the same DWC2 controller, so they need one controller driver.
+
+The GPIO and SPI parts use the RP2040.
+
+Everything else is out of scope: framebuffers, other USB controllers, other boards, and Ethernet.
+
+## Constraints
+
+These apply to the USB host targets.
+
+- **There are no interrupt handlers on these targets.** The driver must poll.
+- **BCM2835 has no goroutines.** The API must work from one loop.
+- **The program inherits its cache and MMU settings from U-Boot.** DMA buffers need cache maintenance.
+
+## USB host design
+
+There are three layers. Each one uses the layer below it through an interface.
+
+| Layer | Contents |
+|---|---|
+| Class drivers | Hub, keyboard, mouse, disk |
+| `Host` | Enumeration, addresses, descriptor parsing |
+| `Controller` | DWC2 |
+
+The program declares them as package variables. There is no registry and no lookup by name.
+
+```go
+var (
+	DWC   = &DWC2{}
+	Keys  = &Keyboard{}
+	Stick = &Disk{}
+	USB   = &Host{
+		Controller: DWC,
+		Drivers:    []Driver{Hub{}, Keys, Stick},
+	}
+)
+```
+
+### Construction
+
+**A reference to a device is a reference to a fully configured device.** The configuration is part of the value, and there is no `Configure` method.
+
+A program constructs a device with a struct literal, or with a helper that returns the value.
+
+- **Construction does not wait or transfer data.** A helper has no error result.
+- **A helper can write a few registers, if the value then needs no `Start`.** A GPIO pin does this. An incorrect pin number is an error in the source, and the helper panics.
+- **A required value is a parameter of a helper.** Go accepts a literal with missing fields, so a literal alone cannot enforce a required value.
+- **An optional value is an exported field.** Its zero value is a documented default.
+- **State is in fields that are not exported.** Their zero value is correct.
+
+`DWC2` has no required values. Each supported chip has one controller, at an address that the build tags select. So `&DWC2{}` is complete.
+
+### Start
+
+A device has a `Start` method only if its setup waits, transfers data or can fail at run time.
+
+`Start() error` operates the hardware for the first time. It has no parameters, because the value already contains the configuration.
+
+```go
+func main() {
+	if err := USB.Start(); err != nil {
+		println(err.Error())
+		return
+	}
+	for {
+		USB.Poll()
+		// use Keys and Stick
+	}
+}
+```
+
+- **`Start` is in the `Controller` interface,** because it is the same for each driver. `Host.Start` starts its controller, so the program cannot start them in the wrong order.
+- **`Host.Start` does not enumerate.** `Poll` checks the port, and enumerates a device when it finds one.
+- **The program does not start a USB device,** because a person can plug it in at any time. `Host` calls `Attach` and `Detach` instead. `Keys` is fully configured without a keyboard. It has no device until `Attach`.
+
+### Controller
+
+```go
+type Controller interface {
+	Start() error
+	Port() PortStatus
+	ResetPort() error
+	Control(d *Device, s Setup, data []byte) (int, error)
+	Transfer(ep *Endpoint, data []byte) (int, error)
+}
+```
+
+- `Transfer` on a bulk endpoint waits for completion, with a timeout.
+- `Transfer` on an interrupt endpoint returns `ErrNAK` immediately if the device has no data.
+- `Device` contains its parent hub and port, because split transactions need them.
+
+DWC2 is the only hardware driver for now. The interface has two other uses:
+
+- **A fake controller** that replays a recorded device. `Host` and the class drivers can then have unit tests on the development machine.
+- **A wrapper** that logs each transfer.
+
+### Class drivers
+
+```go
+type Driver interface {
+	Match(i *Interface) bool
+	Attach(h *Host, i *Interface) error
+	Detach()
+	Poll(h *Host)
+}
+```
+
+A person plugs in devices, so some matching happens at run time. `Host` offers each interface of a new device to the drivers in its list. The first free driver that matches it owns it.
+
+`Match` and `Attach` are separate, so "not my device" is different from "my device, but it failed". When a device is unplugged, `Host` calls `Detach`. For a hub, it detaches the devices below the hub first. A driver with no device returns an error from its methods.
+
+Each driver value handles one device. A program that supports two keyboards lists two `Keyboard` values.
+
+`Host.Poll` calls `Poll` on each driver. The program calls it from its main loop.
+
+| Driver | Protocol | API for programs |
+|---|---|---|
+| Hub | Hub class | none, it enumerates its ports |
+| Keyboard | HID boot | Key events |
+| Mouse | HID boot | Motion and buttons |
+| Disk | Bulk-only, SCSI | Block reads and writes, for use with a filesystem |
+
+### DWC2 driver
+
+The driver uses one host channel, DMA to an aligned buffer, and no interrupts. U-Boot has the same design in `drivers/usb/host/dwc2.c`.
+
+**Split transactions are the difficult part.** The hub on the Pi 1B, 2B and 3B is high-speed, and most keyboards and mice are low-speed or full-speed. The hub translates between them, and the driver must start and complete each transfer in the correct frames while it polls. High-speed disks do not need this. The Zero W does not need it for a device directly in its port.
+
+## GPIO pin
+
+A pin is a device. A program declares it with its number and its polarity, and passes it to other devices as an interface.
+
+```go
+type Output interface {
+	Set(active bool)
+}
+
+var (
+	LED gpio.Output = gpio.NewOutput(25, gpio.ActiveHigh)
+	CS  gpio.Output = gpio.NewOutput(17, gpio.ActiveLow)
+)
+```
+
+- **`NewOutput` sets the pin to inactive, then enables the output.** It panics if the chip does not have that pin number.
+- **There is no `Start`.** For a package variable, the setup is complete before `main` runs.
+- **`Set(true)` makes the signal active.** For an active-low pin, that is a low level. The code that uses the pin does not need to know the polarity. `machine.Pin.Set(true)` means a high level, so an existing driver must change when it receives a `gpio.Output`.
+- **A device that uses a pin has a field for it.** For example, `st7735` has a `DC gpio.Output` field.
+- **There is no device for the bank.** U-Boot has one device for each bank, and a separate descriptor for each pin. Here the pin value has the function of the descriptor.
+- **There is no ownership check.** U-Boot records the owner of each pin, because its device tree and its shell select pins at run time. A TinyGo program names its pins in its source. `machine.Pin` has no check either.
+
+### The pin is one integer
+
+```go
+type OutputPin uint8 // bits 0-4: pin number, bit 7: active low
+```
+
+This form is necessary for the result below. I tried two others:
+
+| Form | Result |
+|---|---|
+| Pointer to a struct | With a second pin, `Set` loads the pin from RAM at `-opt=z` |
+| Struct with two fields | `Set` loads the polarity from the stack and branches, at `-opt=1`, `z` and `2` |
+| One integer | One store, at `-opt=1`, `z` and `2` |
+
+### Result
+
+I compared a program with two pins against the same program with `machine.Pin`, on the `pico` target. At `-opt=1`, `z` and `2`, `Set` with a constant argument compiles to the same instructions. This is `LED.Set(true)`:
+
+```
+movs r0, #1
+lsls r0, r0, #25
+ldr  r1, =0xd0000014
+str  r0, [r1]
+bx   lr
+```
+
+| `-opt=z` | Flash | RAM |
+|---|---|---|
+| `machine.Pin` | 4716 | 2172 |
+| `gpio.Output` | 4716 | 2172 |
+
+A pin in the `CS` field of one device also compiles to one store.
+
+The result has limits:
+
+- **It applies to pins that are initialized statically.** If a program assigns the interface at run time, `Set` checks the type and loads the pin.
+- **Two devices that share a method load the pin at run time.** `machine.Pin` does too, but the interface adds a type check. That program is 4916 bytes of flash, against 4764.
+- **At `-opt=0`, the interface call remains.**
+- **`NewOutput` must not branch on the result of the setup.** If it does, TinyGo does not evaluate the pin at compile time, and `Set` loads the pin at run time. The setup is a separate method for this reason.
+
+`TestOutputOneStore` compiles two static pins, one of them in a device, and fails if `Set` is not one store to the correct register.
+
+The prototype has output pins only. It has no inputs, pulls, interrupts or open-drain outputs.
+
+## SPI
+
+### The problem
+
+`machine.SPI` contains four things that belong to different owners:
+
+| Part | Location now | Owner |
+|---|---|---|
+| Register bank | `SPI.Bus` | The chip |
+| Code that operates it | `Configure`, `Tx`, `Transfer` | The controller driver |
+| SCK, SDO and SDI pins | `SPIConfig` | The board |
+| Clock speed and mode | `SPIConfig` | The device on the bus |
+
+- **The speed and the mode apply to the whole bus.** Two devices with different modes cannot share it, unless the program configures it again for each one.
+- **There is no transaction.** Each driver must set its own CS pin. `st7735` stores its CS pin and never sets it.
+
+### The parts
+
+A bus and its controller are one value, because one controller drives one set of wires. Each device has its own `Conn` to the bus.
+
+```go
+var SPI0 spi.Bus = spi.NewPL022(rp.SPI0, 18, 19, 16) // SCK, SDO, SDI
+
+var Display = &st7735.Device{
+	Conn: spi.Conn{
+		Bus:       SPI0,
+		CS:        gpio.NewOutput(17, gpio.ActiveLow),
+		Frequency: 8_000_000,
+	},
+	DC:    gpio.NewOutput(20, gpio.ActiveHigh),
+	Reset: gpio.NewOutput(21, gpio.ActiveLow),
+}
+```
+
+- **`spi.Bus` is an interface.** The controller driver for each chip implements it. A bit-banged bus and a fake for tests can implement it too.
+- **The pins are parameters of a helper,** because they are required. In a literal, a missing SDI would silently be pin 0.
+- **`spi.Conn` contains what is specific to one device:** its CS pin and maximum clock speed.
+- **The mode is a property of the device chip.** The device driver passes it to `Do`, and the program cannot set it.
+
+### Transactions
+
+A device can only transfer data in a transaction.
+
+```go
+func Do[T any](c *Conn, mode Mode, arg T, fn func(tx Tx, arg T) error) error
+```
+
+`Do` performs these steps:
+
+1. Start the bus if it is not started.
+2. Apply the speed and the mode of this device.
+3. Make CS active.
+4. Call `fn`.
+5. Make CS inactive, also when `fn` returns an error.
+
+`Do` returns the first error. If step 1 or 2 fails, it does not make CS active or call `fn`.
+
+```go
+d.data = pixels
+err := spi.Do(&d.Conn, spi.Mode0, d, func(tx spi.Tx, d *Device) error {
+	d.DC.Set(false)
+	if err := tx.Write(d.cmd[:]); err != nil {
+		return err
+	}
+	d.DC.Set(true)
+	return tx.Write(d.data)
+})
+```
+
+- **`Do` is a helper of the bus class,** as U-Boot has helpers in each uclass. A bus only implements `Bus`, and the transaction rules are in one place.
+- **`fn` receives its data as an argument, and captures nothing.** `Do` is a function and not a method, because a Go method cannot have a type parameter.
+- **`Conn` has no transfer method of its own.** Only `fn` receives a `Tx`, so a driver cannot transfer data without a transaction.
+- **A transfer returns after the last bit is sent.** If it returned earlier, `Do` would make CS inactive too soon.
+- **There is no lock.** If a program needs one, its place is in `Do`.
+
+I measured three forms on the RP2040 at `-opt=z`. The program sends a display command and reads a sensor register.
+
+| Form | Allocations, display and sensor | Flash |
+|---|---|---|
+| `conn.Do(mode, fn)`, where `fn` captures variables | 4 and 3 | 7112 |
+| `spi.Do(&conn, mode, arg, fn)` | 0 and 0 | 6952 |
+| `conn.Begin(mode)` and `conn.End()` | 0 and 0 | 7000 |
+
+With `Begin` and `End`, a driver can forget to make CS inactive.
+
+### Start
+
+`spi.Bus` has no `Start` method, and the program does not start the bus. The first device that uses a shared bus starts it, so the order of the devices is not important.
+
+This is possible because a transaction is long, and one more check has a small cost.
+
+A CS pin that is a package variable is inactive before `main` runs. So a device on a shared bus cannot respond to a transfer for another device.
+
+`st7735` retains `Start`. Its setup sleeps for more than one second, and the program must select when that occurs.
+
+### Not solved
+
+- **SD cards.** They need clock pulses with CS inactive when they start, and `Do` does not permit that.
+
+## REPL
+
+A REPL lets a person operate the devices of a program from a serial terminal. U-Boot has the same type of commands: `gpio`, `i2c`, `spi`, `sf` and `usb`. When we add a device to `ndm`, we can add a command to experiment with it.
+
+```
+> led on
+> display 2a 0 0 0 7f
+2a 00 00 00 7f
+> usb
+```
+
+The REPL is a package variable, and its commands are a static list. There is no registry.
+
+```go
+type Command struct {
+	Name, Usage string
+	Run         func(out Port, args []string) error
+}
+
+var Console = &repl.REPL{
+	Port: machine.Serial,
+	Commands: []repl.Command{
+		repl.Output("led", LED),
+		repl.SPI("display", &Display.Conn, spi.Mode0),
+	},
+}
+```
+
+- **A command is for a device that the program declares.** The program gives it a name. A person cannot select a pin number at the prompt, so a typing error cannot operate a different pin.
+- **A command uses the same interface as a program.** `repl.Output` accepts any `gpio.Output`. A new chip needs no new command.
+- **A new class of device adds one function that returns a `Command`.** A program that does not use it does not contain it.
+- **`Poll` processes the bytes that are available, and does not wait.** The program calls it from its main loop, as it calls `Host.Poll`. This also works on BCM2835, which has no goroutines.
+- **`Port` is a small interface,** with `Buffered`, `ReadByte` and `Write`. `machine.Serial` implements it, and so can a fake for tests.
+- **An unknown command prints the list of commands.**
+
+### Prototype
+
+I measured the first version, with line editing, usage messages and the `Output` command.
+
+| `pico`, `-opt=z`, two pins, UART | Flash | RAM |
+|---|---|---|
+| Echo bytes, no REPL | 6476 | 2308 |
+| REPL with two pin commands | 12864 | 2512 |
+
+- **The REPL does not change the cost of the pins.** `LED.Set(true)` is one store in both programs, also when a command uses the same pin.
+- **The REPL adds 6388 bytes of flash.** This is acceptable for experiments, and a program without a REPL has no cost.
+
+## USB prototype
+
+A prototype of 519 lines ran on QEMU's `raspi1ap` machine. It is not on this branch.
+
+| Test | Result |
+|---|---|
+| Hub with a keyboard and a disk | All three attach |
+| Keyboard or disk directly in the port | Works |
+| Nothing in the port | No error |
+| Type `a`, `b`, Shift+`c` | Correct key codes and modifier |
+| Read 16 blocks | Checksum matches the image |
+| Write one block | The data is in the image |
+
+It needed no change to the TinyGo packages.
+
+Missing from the prototype:
+
+- Split transactions
+- Cache maintenance
+- The mouse driver
+- `Detach`, and devices that a person plugs in later. The prototype enumerates once, in `Host.Start`
+
+QEMU does not model caches, so it cannot show a cache error.
+## Where the code lives
+
+All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `ndm`, for new driver model. The fork retains the module path, so its packages can use the other drivers.
+
+**Any existing code on `ndm` can be changed or deleted.** The fork does not have to be compatible with upstream. When we need an existing driver, we change it to follow these rules.
+
+| Package | Contents | Targets |
+|---|---|---|
+| `gpio` | `Output`, and one file for each chip family | RP2040 first |
+| `spi` | `Bus`, `Conn`, `Tx`, and one file for each controller | RP2040 first |
+| `repl` | `REPL`, `Command`, and one function for each class of device | all |
+| `st7735` | The existing driver, changed to use `spi.Conn` | all |
+| `usbhost` | Interfaces, `Host`, class drivers, fake controller | all |
+| `usbhost/dwc2` | The controller driver | BCM2835, BCM2836, BCM2837 |
+| `examples/gpio` | Blink | `pico` |
+| `examples/usbhost` | A device tree and a small program | the four boards |
+
+- **`gpio` is the first package.** It receives a new chip family or a new feature only when another driver in the fork needs it.
+- **`gpio` uses only `device/...`.** `spi` also calls `machine.CPUFrequency`. Neither needs a change to TinyGo.
+- **`spi` and `repl` must not import `fmt`.** `encoding/hex` imports it, and added 42 KB to the SPI example.
+- **The USB example needs a TinyGo build with the Pi targets.** TinyGo 0.45.0 does not have them.
+
+## Plan
+
+1. `gpio` with the RP2040 output pin. This is complete.
+2. `repl` with the `Output` command. This is complete.
+3. `spi` with the RP2040 controller, a fake bus for unit tests, and a REPL command that sends bytes in one transaction.
+4. `st7735`, changed to use `spi.Conn` and `gpio.Output`.
+5. USB host, in these steps:
+
+| Step | Work | Result |
+|---|---|---|
+| 1 | `usbhost`, with attach and removal in `Poll`, the fake controller and unit tests | Tests pass without hardware |
+| 2 | `dwc2`, with cache maintenance | Keyboard, mouse and disk on the Zero W. High-speed disks on the Pi 1B, 2B and 3B |
+| 3 | Split transactions | Keyboard and mouse on the Pi 1B, 2B and 3B |
+
+## Hardware checks
+
+The host tests use fakes. These checks need a `pico`.
+
+| Example | Connect | Expected result |
+|---|---|---|
+| `examples/gpio` | nothing | The LED is on for 500 ms and off for 500 ms |
+| `examples/repl` | serial terminal | `led on` and `led off` control the LED. `help` prints the command list |
+| `examples/spi` | GP19 to GP16 | `spi 2a 0 ff` prints `2a 00 ff` |
+| `examples/spi` | nothing on GP16, logic analyser on GP17, GP18, GP19 | One transaction: CS (GP17) is low for all three bytes, and the clock (GP18) is not above 1 MHz |
+
+- **CS must be high from startup until the first command,** and must not go high before the last clock edge.
+- **`Write` with more than 8 bytes needs a check on hardware.** No example does this yet. The receive FIFO overflows by design, and QEMU does not model that. The next `Transfer` must return correct data.
+
+The other PL022 transfer code ran on QEMU's `lm3s6965evb` machine in loopback mode, and passed.
+
+## Related work
+
+- **#4038** requests USB host support in TinyGo.
+
+## Open questions
+
+1. Is one device for each driver value acceptable?
+2. Should `Host` contain the hub code? With one device for each value, a program must otherwise list one `Hub` for the hub on the board and one for each external hub.
+3. Is `Start` the right name? 39 `Device` types in `x/drivers` have a `Configure` method with no parameters, which does the same job.

@@ -1,3 +1,6 @@
+## The `ndm` branch
+This branch is the new driver model. Read [NDM.md](NDM.md) first. It has the design, the state of each package and the hardware checks.
+
 ## Pick the right path
 First decide what the person wants to do. If it is not clear, ask them.
 
