@@ -1,0 +1,62 @@
+package framebuffer
+
+import "errors"
+
+// https://github.com/raspberrypi/firmware/wiki/Mailbox-property-interface
+const (
+	tagGetPhysicalSize = 0x00040003
+	tagSetPhysicalSize = 0x00048003
+	tagSetVirtualSize  = 0x00048004
+	tagSetDepth        = 0x00048005
+	tagSetPixelOrder   = 0x00048006
+	tagAllocate        = 0x00040001
+	tagGetPitch        = 0x00040008
+
+	orderRGB = 1 // red is in the high bits
+
+	busAddressMask = 0x3fffffff // removes the bus alias, BCM2835 ARM Peripherals 1.2.3
+)
+
+var (
+	errNoDisplay = errors.New("framebuffer: the display has no size")
+	errRefused   = errors.New("framebuffer: the firmware did not accept the request")
+)
+
+// openMessage is a property message that allocates a framebuffer. The firmware
+// replaces the values with its reply.
+type openMessage [30]uint32
+
+func newOpenMessage(width, height, depth uint32) openMessage {
+	return openMessage{0, 0,
+		tagSetPhysicalSize, 8, 0, width, height,
+		tagSetVirtualSize, 8, 0, width, height,
+		tagSetDepth, 4, 0, depth,
+		tagSetPixelOrder, 4, 0, orderRGB,
+		tagAllocate, 8, 0, 4096, 0, // aligned to a page
+		tagGetPitch, 4, 0, 0,
+		0,
+	}
+}
+
+// layout is the result of an openMessage. The size and the pitch are in bytes.
+type layout struct {
+	address, size, width, height, pitch uint32
+}
+
+// layout returns the framebuffer in the reply, which must have this depth and red in the high bits.
+func (m *openMessage) layout(depth uint32) (layout, error) {
+	l := layout{
+		address: m[23] & busAddressMask,
+		size:    m[24],
+		width:   m[10],
+		height:  m[11],
+		pitch:   m[28],
+	}
+	pixel := depth / 8
+	if m[15] != depth || m[19] != orderRGB || l.address == 0 || l.width == 0 || l.height == 0 ||
+		l.pitch%pixel != 0 || uint64(l.width)*uint64(pixel) > uint64(l.pitch) ||
+		uint64(l.pitch)*uint64(l.height) > uint64(l.size) {
+		return layout{}, errRefused
+	}
+	return l, nil
+}

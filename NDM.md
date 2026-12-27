@@ -1,6 +1,6 @@
 # New driver model: GPIO, SPI, I2C, REPL and DWC2 USB host
 
-Status: draft 21, 2026-12-27. This is the design for the `ndm` branch.
+Status: draft 25, 2026-12-27. This is the design for the `ndm` branch.
 
 | Package | State |
 |---|---|
@@ -14,16 +14,20 @@ Status: draft 21, 2026-12-27. This is the design for the `ndm` branch.
 | `dma` | Buffers for the BCM283x |
 | `usbhost` | Hubs, and the DWC2 controller |
 | `usbhid`, `usbmsc` | Keyboard, mouse and disk |
+| `mmc`, `block` | Design only, not agreed, on hold. See [Storage](#storage) |
+| `framebuffer` | The BCM283x and the BCM2711 |
 
 ## Goal
 
-This design has five parts. The four driver parts use the same rules for construction and `Start`.
+This design has seven parts. The driver parts use the same rules for construction and `Start`.
 
 - **A GPIO output pin** is the small proof. It shows that a driver behind an interface can cost the same as `machine.Pin`.
 - **An SPI bus with an ST7735 display** shows how a device uses a bus.
 - **An I2C bus with a TMP102 temperature sensor** shows a bus where each transfer is a complete transaction.
 - **A REPL** operates the devices from a serial terminal, for experiments.
 - **USB host** is the main work.
+- **An SD card** shows a device that a program opens at run time.
+- **A framebuffer** shows a device that is only memory.
 
 A TinyGo program can use a keyboard, a mouse and a disk on the USB port of these boards:
 
@@ -38,7 +42,7 @@ All four use the same DWC2 controller, so they need one controller driver.
 
 The GPIO, SPI and I2C parts use the RP2040.
 
-Everything else is out of scope: framebuffers, other USB controllers, other boards, and Ethernet.
+Everything else is out of scope: other USB controllers, other boards, and Ethernet.
 
 ## Package rule
 
@@ -48,6 +52,16 @@ Everything else is out of scope: framebuffers, other USB controllers, other boar
 - **Each other file is a driver for that class.** For example, `usbhost/dwc2.go` contains `usbhost.NewDWC2`, and `spi/pl022.go` contains `spi.NewPL022`.
 - **Build tags select the drivers.** `usbhost.NewDWC2` is available only for a chip that has this controller.
 - **The names of the USB packages start with `usb`.** So `usbmsc.Disk` is clear without its import path.
+
+## Methods and functions
+
+**An interface contains only the methods that each driver must write.** Everything that uses only those methods is a function in the package of the class.
+
+- `i2c.Bus` has `Transfer`. `i2c.ReadRegister` and `i2c.WriteRegister` are functions.
+- `spi.Bus` has the transfer methods. `spi.Do` is a function.
+- U-Boot has the same division. A driver supplies `struct blk_ops`, and callers use `blk_read`.
+
+A new helper then operates with all drivers, and no driver changes.
 
 ## Constraints
 
@@ -459,6 +473,215 @@ var Display = &ssd1306.Device{
 - **A device that holds SDA low,** for example after a reset during a read. The bus returns an error. Clock pulses can release the device.
 - **Controller mode only.** The RP2040 cannot be a target on the bus.
 
+## Storage
+
+This part is a design. It needs more work, and there is no code.
+
+The first goal is a program that lists a directory of an SD card, on the Zero W and in QEMU.
+
+### What a filesystem needs
+
+`github.com/soypat/fat` declares the device that it needs.
+
+```go
+type BlockDevice interface {
+	ReadBlocks(dst []byte, startBlock int64) (int, error)
+	WriteBlocks(data []byte, startBlock int64) (int, error)
+	EraseBlocks(startBlock, numBlocks int64) error
+}
+```
+
+- **All transfers are whole blocks.** Most transfers are one block. A large read or write uses the buffer of the caller, with any alignment.
+- **`EraseBlocks` must write zeros.** `fat` uses it to clear a new directory. Some SD cards contain ones after an erase command.
+- **`WriteBlocks` returns after the card has the data.** `fat` has no call to flush a device.
+- **`fat` reads the MBR itself** and uses the first FAT partition. It does not support GPT.
+- **`fat` does not need the size.** Only a program that formats a card does.
+
+### A host is not a card
+
+| | Host | Card |
+|---|---|---|
+| What it is | A controller in the chip | The card in the slot |
+| When it exists | Always, so it is a package variable | After the program opens it |
+| Can it fail | No | Yes, the slot can be empty |
+
+The program opens the card.
+
+```go
+var host = mmc.NewSDHost()
+
+func main() {
+	card, err := block.OpenSD(host)
+	...
+	var fs fat.FS
+	err = fs.Mount(card, 512, fat.ModeRW)
+}
+```
+
+**The value is this card, and not the slot.** `fat` has buffers with the data of one card. If a person changes the card, the old value must return errors. Otherwise `fat` writes the old buffers to the new card. The program must open the new card and mount it.
+
+### Host
+
+`mmc` is the class of SD and eMMC hosts, as `UCLASS_MMC` in U-Boot. A driver has two methods. They are `send_cmd` and `set_ios` in U-Boot.
+
+```go
+type Host interface {
+	SetBus(frequency uint32, width uint8) error
+	Send(cmd *Command) error // the command, its data and its response
+}
+```
+
+The SD protocol is the same for all hosts, so it is in functions. `Card` contains data and has no methods.
+
+```go
+type Card struct {
+	Host   Host
+	Blocks int64
+	// the address of the card, and its type
+}
+
+func Open(h Host) (*Card, error)
+func Read(c *Card, p []byte, start int64) error
+func Write(c *Card, p []byte, start int64) error
+```
+
+| File | Contents |
+|---|---|
+| `mmc/mmc.go` | `Host`, `Card` and the functions |
+| `mmc/sdhost.go` | `NewSDHost`, for the card slot of the BCM283x boards |
+| `mmc/omap.go` | Later, for the BeagleBone Black |
+
+`mmc` uses `internal/checksum` if a host does not calculate the CRC.
+
+### Block
+
+`block` is the class of devices with numbered blocks, as `UCLASS_BLK`. `block.Device` has the three methods that `fat` needs, and no others. So `fat` accepts each driver without an adapter.
+
+```go
+func OpenSD(h mmc.Host) (*SD, error)
+func Zero(d Device, start, count int64) error // for the EraseBlocks method of a driver
+```
+
+- **The methods of `block.SD` only call `mmc.Read`, `mmc.Write` and `block.Zero`.**
+- **A partition is a later addition.** `block.OpenPartition(d Device, number int)` can return a `Device` when a program needs GPT or a second partition.
+
+### Changes to `usbmsc`
+
+`usbmsc.Disk` attaches to a new disk when a person changes the disk. A mounted filesystem then writes to the wrong disk. The program must open a disk too, for example with `usbmsc.Open(disk)`. The opened value becomes a `block.Device`.
+
+### Not solved
+
+1. **How does an old card value become invalid?** A new card does not answer commands with the old address until a program opens it. After that, both values can have the same address.
+2. **Is a read error the end of a card value?** A CRC error can be temporary, but a card that was removed must not return.
+3. **Must `Zero` write more than one block at a time?** A cluster can have 128 blocks, and one command for each block is slow.
+4. **Can a program use `mmc.Card` directly?** If so, `block.SD` is only an adapter for `fat`.
+5. **What does the REPL use?** Its devices are package variables, but a card exists only after `OpenSD`.
+
+## Framebuffer
+
+The first target is the Pi. The LCDC and the HDMI encoder of the BeagleBone Black are the second. They show whether the design is only correct for the Pi.
+
+### What the programs need
+
+| Program | What it writes |
+|---|---|
+| `examples/framebuffer/mandelbrot` | One row at a time, from each CPU core |
+| `pico8` | One row at a time, in the format of the display |
+| `tiny64` | A frame of 320x240 pixels, in the format of the display |
+| `tinyfont`, `tinyterm` | Rectangles and single pixels, through `drivers.Displayer` |
+
+The emulators do not set single pixels through a driver. They need the memory, the distance between rows and the format.
+
+### A framebuffer is not a panel
+
+- **A panel, for example `st7789`, has its own memory.** The program sends pixels to it.
+- **A framebuffer is memory that the display reads all the time.** The program writes pixels, and sends nothing.
+
+`framebuffer` is the class of the second kind, as `UCLASS_VIDEO` in U-Boot.
+
+### The buffer
+
+```go
+type Buffer[T ~uint16 | ~uint32] struct {
+	Pix           []T
+	Stride        int // pixels from one row to the next
+	Width, Height int
+}
+
+func OpenVideoCore[T ~uint16 | ~uint32](width, height int) (*Buffer[T], error)
+func Flush[T any](p []T)
+```
+
+A program writes the pixels directly.
+
+```go
+fb, err := framebuffer.OpenVideoCore[uint32](640, 480)
+...
+row := fb.Pix[y*fb.Stride:][:fb.Width]
+...
+framebuffer.Flush(row)
+```
+
+- **The program opens the framebuffer.** The firmware allocates the memory and selects the stride, so there is no buffer before this.
+- **`T` selects the depth.** `OpenVideoCore` returns an error if the firmware selects a different depth.
+- **`Pix` is not a `[]byte`.** One pixel is then one store. With `binary.LittleEndian.PutUint32` it is four stores on the Pi 1B, and three on the 3B.
+- **The package has no colours and does not draw.** A program can use `uint32`, or its own type. `T` accepts types that are based on `uint16` or `uint32`.
+- **`Width` and `Height` are the values from the firmware.** They can be different from the request.
+
+### There is no driver interface
+
+A driver only opens the buffer.
+
+**`Flush` makes pixels visible.** The display reads the RAM, and new pixels can be only in the data cache. `Flush` writes them from the cache to the RAM. This depends on the CPU and not on the display, so it is not part of a driver. U-Boot has the same division, and `video_sync` is optional for its drivers.
+
+`Flush` accepts any part of `Pix`, so each CPU core can flush the rows that it draws. It uses `dma.Clean`, because `dma.Buffer` operates only on memory that it allocates.
+
+### VideoCore driver
+
+`framebuffer/videocore.go` has the build tags of the BCM283x and the BCM2711. It replaces `bcmfb`, from the branch of that name. It sends one property message with `bcm.Mailbox0`, which TinyGo has.
+
+| Tag | Function |
+|---|---|
+| `0x48003`, `0x48004` | Set the physical and the virtual size |
+| `0x48005`, `0x48006` | Set the depth and the pixel order |
+| `0x40001` | Allocate the buffer, and return its bus address and size |
+| `0x40008` | Return the bytes in one row |
+
+- **`framebuffer/videocore_message.go` contains the message without registers.** The host tests check it.
+- **All tags are in one message,** because the firmware uses them together to allocate the buffer.
+- **The driver removes the bus alias from the address,** with the mask `0x3fffffff`.
+- **A size of 0 selects the current size of the display.** The driver then asks for it with tag `0x40003`.
+
+### Pixels
+
+| `T` | Bits |
+|---|---|
+| `uint32` | `0x00rrggbb` |
+| `uint16` | `rrrrrggg_gggbbbbb` |
+
+**The driver requests order 1, RGB.** `bcmfb` and U-Boot do too, and both operate on boards. QEMU does not agree for 32 bits, and exchanges red and blue.
+
+`tiny64` uses the byte order of an SPI panel. It must swap the bytes, or draw in the new format.
+
+### Later
+
+- **Fill, copy and scroll,** when a program needs them.
+- **Two buffers.** A program that draws during a refresh can show parts of two frames. The Pi can show either half of a buffer with twice the height. This needs an operation of the driver, so it needs an interface or a field in `Buffer`.
+- **A `drivers.Displayer` for the font packages.** It is a type that contains a `Buffer`.
+- **The BeagleBone Black.** `OpenLCDC` programs the LCDC, and the program allocates the memory. The TDA19988 encoder is a separate device on I2C, because an LCD cape does not use it.
+
+### Not solved
+
+1. **How is the memory mapped?** U-Boot maps its own framebuffer with a cache. A buffer at a different address can have no cache, and is then slow. This is the first check on a board.
+2. **Does the firmware scale a small buffer to the full screen?** If it does, `tiny64` can request 320x240 and needs no scaling code.
+3. **Is red red on a board?** See the pixel order above.
+4. **What does the REPL use?** The buffer exists only after the program opens it. An SD card has the same problem.
+
+### Tests
+
+- **Host tests** check the message to the firmware, and refuse incorrect replies.
+- **QEMU's `raspi1ap` machine** supports the mailbox message. A screenshot shows the result. QEMU has no caches, so it cannot find a missing `Flush`.
+
 ## REPL
 
 A REPL lets a person operate the devices of a program from a serial terminal. U-Boot has the same type of commands: `gpio`, `i2c`, `spi`, `sf` and `usb`. When we add a device to `ndm`, we can add a command to experiment with it.
@@ -552,8 +775,10 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 | `usbhost` | Interfaces and `Host` | all |
 | `usbhost`, `dwc2.go` | The controller driver | BCM2835, BCM2836, BCM2837 |
 | `usbhid`, `usbmsc` | The class drivers | all |
+| `framebuffer` | `Buffer`, `Flush`, and one file for each controller | BCM2835, BCM2836, BCM2837, BCM2711 |
 | `examples/gpio` | Blink | `pico` |
 | `examples/usbhost` | Prints keys, mouse motion and the start of a disk | the four boards |
+| `examples/framebuffer` | Colour bars, and a zoom into the Mandelbrot set | the four boards and the Pi 4B |
 
 - **`gpio` is the first package.** It receives a new chip family or a new feature only when another driver in the fork needs it.
 - **`gpio` uses only `device/...`.** `spi` and `i2c` also call `machine.CPUFrequency`. None of them needs a change to TinyGo.
@@ -568,7 +793,9 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 4. `st7735` and `st7789`, changed to use `spi.Conn` and `gpio.Output`. These are written and need the hardware checks.
 5. `i2c` with the RP2040 controller and a bus in software, `tmp102`, and a REPL command. These are written and the controller needs the hardware checks.
 6. `ssd1306`, which connects to I2C or SPI. This is written and needs the hardware checks.
-7. USB host, in these steps:
+7. `framebuffer` with the VideoCore driver. This is written and needs the hardware checks.
+8. Storage. The design is not agreed, and is on hold.
+9. USB host, in these steps:
 
 | Step | Work | Result |
 |---|---|---|
@@ -599,6 +826,19 @@ The other PL022 transfer code ran on QEMU's `lm3s6965evb` machine in loopback mo
 The bus in software and `tmp102` ran on QEMU's `mps2-an385` machine with a simulated TMP105, and passed. QEMU has no model of the RP2040 I2C controller. A read of more than 16 bytes, for example `i2c 0 read 48 0 40`, checks its FIFO limit.
 
 If the USB serial port does not appear, build with `-serial=uart` and use GP0 (TX) and GP1 (RX).
+
+### Framebuffer
+
+`examples/framebuffer` starts from U-Boot, with `bootelf`. It needs a screen on the HDMI connector.
+
+| Check | Expected result |
+|---|---|
+| Colours | The bars are red, green and blue, from left to right. QEMU shows blue, green and red |
+| Edges | A white line on all four edges |
+| Noise | No lines or dots of a different colour. They show that `Flush` is not correct |
+| Speed | The picture appears immediately. If it appears slowly, the memory has no cache |
+| `examples/framebuffer/mandelbrot` | A picture that zooms, without horizontal lines of noise |
+| 320x240, in place of 640x480 | Record whether the picture fills the screen |
 
 ### ST7735
 

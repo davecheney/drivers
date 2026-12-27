@@ -33,6 +33,11 @@ tinygo build -size short -o ./build/test.hex -target=microbit ./examples/easyste
 tinygo build -size short -o ./build/test.hex -target=microbit ./examples/easystepper/async/main.go
 tinygo build -size short -o ./build/test.hex -target=itsybitsy-m0 ./examples/flash/console/spi
 tinygo build -size short -o ./build/test.hex -target=pyportal ./examples/flash/console/qspi
+tinygo build -size short -o ./build/test.elf -target=raspberrypi-1b ./examples/framebuffer/
+tinygo build -size short -o ./build/test.elf -target=raspberrypi-3b ./examples/framebuffer/
+tinygo build -size short -o ./build/test.elf -target=raspberrypi-1b ./examples/framebuffer/mandelbrot/
+tinygo build -size short -o ./build/test.elf -target=raspberrypi-3b ./examples/framebuffer/mandelbrot/
+tinygo build -size short -o ./build/test.elf -target=raspberrypi-3b -scheduler=cores -gc=leaking -opt=2 ./examples/framebuffer/mandelbrot/
 tinygo build -size short -o ./build/test.hex -target=microbit ./examples/gc9a01/main.go
 tinygo build -size short -o ./build/test.bin -target=esp32-coreboard-v2 ./examples/gdew0154m09/main.go
 tinygo build -size short -o ./build/test.hex -target=pico ./examples/gpio/main.go
