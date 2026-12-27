@@ -657,17 +657,18 @@ A driver only opens the buffer.
 
 ### VideoCore driver
 
-`framebuffer/videocore.go` has the build tags of the BCM283x and the BCM2711. It replaces `bcmfb`, from the branch of that name. It sends one property message with `bcm.Mailbox0`, which TinyGo has.
+`framebuffer/videocore.go` has the build tags of the BCM283x and the BCM2711. It replaces `bcmfb`, from the branch of that name. It sends property messages with `bcm.Mailbox0`, which TinyGo has.
 
 | Tag | Function |
 |---|---|
 | `0x48003`, `0x48004` | Set the physical and the virtual size |
 | `0x48005`, `0x48006` | Set the depth and the pixel order |
+| `0x48001` | Release the buffer of U-Boot |
 | `0x40001` | Allocate the buffer, and return its bus address and size |
 | `0x40008` | Return the bytes in one row |
 
 - **`framebuffer/videocore_message.go` contains the message without registers.** The host tests check it.
-- **All tags are in one message,** because the firmware uses them together to allocate the buffer.
+- **All tags are in one message, except the release,** because the firmware uses them together to allocate the buffer.
 - **The driver removes the bus alias from the address,** with the mask `0x3fffffff`.
 - **A size of 0 selects the current size of the display.** The driver then asks for it with tag `0x40003`.
 
@@ -679,6 +680,8 @@ A driver only opens the buffer.
 | `uint16` | `rrrrrggg_gggbbbbb` |
 
 **The driver requests order 0, BGR, for 32 bits, and order 1, RGB, for 16 bits.** For 32 bits, the firmware uses the order of the bytes in memory. The Pi 3B and QEMU agree.
+
+**The driver releases the old buffer first.** U-Boot opens the screen before the program starts. If the size and the depth are the same, the firmware ignores a new pixel order.
 
 `tiny64` uses the byte order of an SPI panel. It must swap the bytes, or draw in the new format.
 

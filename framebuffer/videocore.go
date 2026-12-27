@@ -26,6 +26,10 @@ func OpenVideoCore[T ~uint16 | ~uint32](width, height int) (*Buffer[T], error) {
 	var pixel T
 	bytes := uint32(unsafe.Sizeof(pixel))
 	depth := bytes * 8
+	// The firmware does not change the pixel order of a buffer that U-Boot opened.
+	if err := bcm.Mailbox0.Property([]uint32{0, 0, tagRelease, 0, 0, 0}); err != nil {
+		return nil, err
+	}
 	m := newOpenMessage(w, h, depth)
 	if err := bcm.Mailbox0.Property(m[:]); err != nil {
 		return nil, err

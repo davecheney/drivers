@@ -10,6 +10,7 @@ const (
 	tagSetDepth        = 0x00048005
 	tagSetPixelOrder   = 0x00048006
 	tagAllocate        = 0x00040001
+	tagRelease         = 0x00048001
 	tagGetPitch        = 0x00040008
 
 	busAddressMask = 0x3fffffff // removes the bus alias, BCM2835 ARM Peripherals 1.2.3
