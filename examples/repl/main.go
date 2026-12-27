@@ -14,7 +14,7 @@ var (
 	console = &repl.REPL{
 		Port: machine.Serial,
 		Commands: []repl.Command{
-			repl.Output("led", led),
+			repl.Output(led),
 		},
 	}
 )

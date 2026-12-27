@@ -39,7 +39,7 @@ var (
 	console = &repl.REPL{
 		Port: machine.Serial,
 		Commands: []repl.Command{
-			repl.Display("lcd", display),
+			repl.Display(display),
 		},
 	}
 )

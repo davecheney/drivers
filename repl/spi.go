@@ -1,17 +1,20 @@
 package repl
 
-import (
-	"strconv"
+import "tinygo.org/x/drivers/spi"
 
-	"tinygo.org/x/drivers/spi"
-)
-
-// SPI returns a command that sends bytes in one transaction and prints the received bytes.
-func SPI(name string, conn *spi.Conn, mode spi.Mode) Command {
-	return Command{
-		Name:  name,
-		Usage: "<hex byte>...",
-		Run: func(out Port, args []string) error {
+// SPI returns the spi command, which sends bytes to a device in one transaction
+// and prints the received bytes. The default mode is 0.
+func SPI(devices ...*spi.Conn) Command {
+	return indexed("spi", "[m<mode>] <hex byte>...", devices, (*spi.Conn).String,
+		func(out Port, conn *spi.Conn, args []string) error {
+			mode := spi.Mode0
+			if len(args) > 0 && len(args[0]) == 2 && args[0][0] == 'm' {
+				if args[0][1] < '0' || args[0][1] > '3' {
+					return ErrUsage
+				}
+				mode = spi.Mode(args[0][1] - '0')
+				args = args[1:]
+			}
 			data, err := parseBytes(args)
 			if err != nil || len(data) == 0 {
 				return ErrUsage
@@ -22,26 +25,16 @@ func SPI(name string, conn *spi.Conn, mode spi.Mode) Command {
 			if err != nil {
 				return err
 			}
-			const digits = "0123456789abcdef"
-			line := make([]byte, 0, 3*len(data)+2)
-			for _, b := range data {
-				line = append(line, digits[b>>4], digits[b&15], ' ')
-			}
-			_, err = out.Write(append(line, "\r\n"...))
-			return err
-		},
-	}
+			return printBytes(out, data)
+		})
 }
 
-// parseBytes parses one hexadecimal byte for each argument.
-func parseBytes(args []string) ([]byte, error) {
-	data := make([]byte, len(args))
-	for i, arg := range args {
-		b, err := strconv.ParseUint(arg, 16, 8)
-		if err != nil {
-			return nil, ErrUsage
-		}
-		data[i] = byte(b)
+func printBytes(out Port, data []byte) error {
+	const digits = "0123456789abcdef"
+	line := make([]byte, 0, 3*len(data)+2)
+	for _, b := range data {
+		line = append(line, digits[b>>4], digits[b&15], ' ')
 	}
-	return data, nil
+	_, err := out.Write(append(line, "\r\n"...))
+	return err
 }

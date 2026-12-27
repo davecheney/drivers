@@ -5,6 +5,7 @@ package spi
 import (
 	"device/rp"
 	"machine"
+	"strconv"
 
 	"tinygo.org/x/drivers/internal/rp2040"
 )
@@ -129,4 +130,16 @@ func (b *PL022) transfer(w, r []byte) {
 	// The last clock edge can occur after the last byte is received.
 	for b.regs.SSPSR.HasBits(rp.SPI0_SSPSR_BSY) {
 	}
+}
+
+// String returns the pins of the bus.
+func (b *PL022) String() string {
+	s := "SCK GP" + strconv.Itoa(int(b.sck))
+	if b.sdo != NoPin {
+		s += ", SDO GP" + strconv.Itoa(int(b.sdo))
+	}
+	if b.sdi != NoPin {
+		s += ", SDI GP" + strconv.Itoa(int(b.sdi))
+	}
+	return s
 }

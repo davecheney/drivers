@@ -24,7 +24,7 @@ var (
 	console = &repl.REPL{
 		Port: machine.Serial,
 		Commands: []repl.Command{
-			repl.SPI("spi", device, spi.Mode0),
+			repl.SPI(device),
 		},
 	}
 )

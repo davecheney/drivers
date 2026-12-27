@@ -1,6 +1,6 @@
 # New driver model: GPIO, SPI, REPL and DWC2 USB host
 
-Status: draft 16, 2026-12-27. This is the design for the `ndm` branch.
+Status: draft 17, 2026-12-27. This is the design for the `ndm` branch.
 
 | Package | State |
 |---|---|
@@ -347,10 +347,13 @@ A CS pin that is a package variable is inactive before `main` runs. So a device 
 A REPL lets a person operate the devices of a program from a serial terminal. U-Boot has the same type of commands: `gpio`, `i2c`, `spi`, `sf` and `usb`. When we add a device to `ndm`, we can add a command to experiment with it.
 
 ```
-> led on
-> display 2a 0 0 0 7f
-2a 00 00 00 7f
-> usb
+> gpio
+0: GP25, active high
+1: GP22, active high
+> gpio 0 on
+> spi 0 9f 0 0 0
+ff ef 40 18
+> lcd 0 fill ff0000
 ```
 
 The REPL is a package variable, and its commands are a static list. There is no registry.
@@ -364,13 +367,18 @@ type Command struct {
 var Console = &repl.REPL{
 	Port: machine.Serial,
 	Commands: []repl.Command{
-		repl.Output("led", LED),
-		repl.SPI("display", &Display.Conn, spi.Mode0),
+		repl.Output(LED, Backlight),
+		repl.SPI(&Flash.Conn),
+		repl.Display(Display),
 	},
 }
 ```
 
-- **A command is for a device that the program declares.** The program gives it a name. A person cannot select a pin number at the prompt, so a typing error cannot operate a different pin.
+- **The name of a command is the class of its devices, and the index selects one.** The index is the position in the list that the program gives to the command. It is not the hardware number.
+- **A command without arguments prints the list,** with the pins of each device.
+- **The index is always necessary,** also with one device. Without this rule, `spi 0 2a` has two meanings.
+- **For `spi`, the index selects a device and not a bus,** because a transfer needs a CS pin and a speed. `spi 0 m3 9f` uses mode 3.
+- **A command is for devices that the program declares.** A person cannot select a pin number at the prompt, so a typing error cannot operate an unknown pin.
 - **A command uses the same interface as a program.** `repl.Output` accepts any `gpio.Output`. A new chip needs no new command.
 - **A new class of device adds one function that returns a `Command`.** A program that does not use it does not contain it.
 - **`Poll` processes the bytes that are available, and does not wait.** The program calls it from its main loop, as it calls `Host.Poll`. This also works on BCM2835, which has no goroutines.
@@ -431,7 +439,7 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 
 - **`gpio` is the first package.** It receives a new chip family or a new feature only when another driver in the fork needs it.
 - **`gpio` uses only `device/...`.** `spi` also calls `machine.CPUFrequency`. Neither needs a change to TinyGo.
-- **`spi` and `repl` must not import `fmt`.** `encoding/hex` imports it, and added 42 KB to the SPI example.
+- **`spi` and `repl` must not import `fmt`.** `encoding/hex` imports it, and added 42 KB to the SPI example. `strconv.ParseUint` adds 6 KB, because its errors quote the text.
 - **The USB example needs a TinyGo build with the Pi targets.** TinyGo 0.45.0 does not have them.
 
 ## Plan
@@ -455,8 +463,8 @@ The host tests use fakes. These checks need a `pico`.
 | Example | Connect | Expected result |
 |---|---|---|
 | `examples/gpio` | nothing | The LED is on for 500 ms and off for 500 ms |
-| `examples/repl` | serial terminal | `led on` and `led off` control the LED. `help` prints the command list |
-| `examples/spi` | GP19 to GP16 | `spi 2a 0 ff` prints `2a 00 ff` |
+| `examples/repl` | serial terminal | `gpio 0 on` and `gpio 0 off` control the LED. `help` prints the command list |
+| `examples/spi` | GP19 to GP16 | `spi 0 2a 0 ff` prints `2a 00 ff` |
 | `examples/spi` | nothing on GP16, logic analyser on GP17, GP18, GP19 | One transaction: CS (GP17) is low for all three bytes, and the clock (GP18) is not above 1 MHz |
 
 - **CS must be high from startup until the first command,** and must not go high before the last clock edge.
@@ -479,8 +487,8 @@ If the USB serial port does not appear, build with `-serial=uart` and use GP0 (T
 | Start | The backlight is off until the end of the setup, for about 1.3 seconds |
 | Pattern | A black screen. The corners are red (top left), green (top right), blue (bottom left) and white (bottom right) |
 | Edges | No noise, and each corner square touches two edges |
-| `lcd fill ff0000` | A red screen |
-| `lcd rotate 1`, then `lcd rect 0 0 20 20 00ff00` | A green square in the top left corner, with the display turned 90 degrees |
+| `lcd 0 fill ff0000` | A red screen |
+| `lcd 0 rotate 1`, then `lcd 0 rect 0 0 20 20 00ff00` | A green square in the top left corner, with the display turned 90 degrees |
 
 If the colors or the edges are not correct, the panel needs other settings. `st7735/README.md` has a table. Record the settings of the panel here.
 

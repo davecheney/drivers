@@ -1,7 +1,11 @@
 // Package spi connects devices to an SPI bus.
 package spi
 
-import "tinygo.org/x/drivers/gpio"
+import (
+	"strconv"
+
+	"tinygo.org/x/drivers/gpio"
+)
 
 // Mode is the clock polarity and phase. Bit 1 is CPOL and bit 0 is CPHA.
 type Mode uint8
@@ -56,4 +60,16 @@ func Do[T any](c *Conn, mode Mode, arg T, fn func(tx Tx, arg T) error) error {
 		c.CS.Set(false)
 	}
 	return err
+}
+
+// String returns the wires and the maximum clock frequency.
+func (c *Conn) String() string {
+	s := strconv.FormatUint(uint64(c.Frequency), 10) + " Hz"
+	if cs, ok := c.CS.(interface{ String() string }); ok {
+		s = "CS " + cs.String() + ", " + s
+	}
+	if bus, ok := c.Bus.(interface{ String() string }); ok {
+		s = bus.String() + ", " + s
+	}
+	return s
 }

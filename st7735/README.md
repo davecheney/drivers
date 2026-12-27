@@ -12,9 +12,9 @@ With the REPL command `lcd` of `examples/st7735`, you can try some settings befo
 
 | Command | Effect |
 |---|---|
-| `lcd cmd 21` | Invert the colors |
-| `lcd cmd 20` | Do not invert the colors |
-| `lcd cmd 36 c8` | Swap red and blue, with rotation 0 |
-| `lcd cmd 36 c0` | Do not swap red and blue, with rotation 0 |
+| `lcd 0 cmd 21` | Invert the colors |
+| `lcd 0 cmd 20` | Do not invert the colors |
+| `lcd 0 cmd 36 c8` | Swap red and blue, with rotation 0 |
+| `lcd 0 cmd 36 c0` | Do not swap red and blue, with rotation 0 |
 
 If this does not correct the problem, your display can need a different setup sequence.

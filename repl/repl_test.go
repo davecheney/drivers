@@ -41,17 +41,20 @@ func (p *fakePin) Set(active bool) {
 }
 
 func TestREPL(t *testing.T) {
-	const list = "commands:\r\n  led on|off\r\n  fail \r\n"
+	const list = "commands:\r\n  gpio [<index> on|off]\r\n  fail \r\n"
 	for _, test := range []struct {
 		name, in, out, pin string
 	}{
-		{"on and off", "led on\rled off\r", "led on\r\n> led off\r\n> ", "10"},
-		{"no line end", "led on", "led on", ""},
-		{"CR LF", "led on\r\nled off\n", "led on\r\n> led off\r\n> ", "10"},
-		{"backspace", "\x7fled ofx\x7ff\r", "led ofx\b \bf\r\n> ", "0"},
-		{"spaces", "  led   on \r", "  led   on \r\n> ", "1"},
+		{"on and off", "gpio 0 on\rgpio 0 off\r", "gpio 0 on\r\n> gpio 0 off\r\n> ", "10"},
+		{"no line end", "gpio 0 on", "gpio 0 on", ""},
+		{"CR LF", "gpio 0 on\r\ngpio 0 off\n", "gpio 0 on\r\n> gpio 0 off\r\n> ", "10"},
+		{"backspace", "\x7fgpio 0 ofx\x7ff\r", "gpio 0 ofx\b \bf\r\n> ", "0"},
+		{"spaces", "  gpio   0 on \r", "  gpio   0 on \r\n> ", "1"},
 		{"empty line", "\r", "\r\n> ", ""},
-		{"usage", "led blue\r", "led blue\r\nusage: led on|off\r\n> ", ""},
+		{"usage", "gpio 0 blue\r", "gpio 0 blue\r\nusage: gpio [<index> on|off]\r\n> ", ""},
+		{"list", "gpio\r", "gpio\r\n0: no description\r\n> ", ""},
+		{"no index", "gpio on\r", "gpio on\r\nusage: gpio [<index> on|off]\r\n> ", ""},
+		{"no device", "gpio 1 on\r", "gpio 1 on\r\nrepl: no device with this index\r\n> ", ""},
 		{"error", "fail\r", "fail\r\nbroken\r\n> ", ""},
 		{"unknown", "help\r", "help\r\n" + list + "> ", ""},
 	} {
@@ -59,7 +62,7 @@ func TestREPL(t *testing.T) {
 			port := &fakePort{in: []byte(test.in)}
 			pin := &fakePin{}
 			r := REPL{Port: port, Commands: []Command{
-				Output("led", pin),
+				Output(pin),
 				{Name: "fail", Run: func(Port, []string) error { return errors.New("broken") }},
 			}}
 			r.Poll()
@@ -95,13 +98,19 @@ func (loopback) Transfer(w, r []byte) error   { copy(r, w); return nil }
 
 func TestSPI(t *testing.T) {
 	for _, test := range []struct{ in, out string }{
-		{"dev 2a 0 FF\r", "dev 2a 0 FF\r\n2a 00 ff \r\n> "},
-		{"dev\r", "dev\r\nusage: dev <hex byte>...\r\n> "},
-		{"dev 100\r", "dev 100\r\nusage: dev <hex byte>...\r\n> "},
-		{"dev zz\r", "dev zz\r\nusage: dev <hex byte>...\r\n> "},
+		{"spi 0 2a 0 FF\r", "spi 0 2a 0 FF\r\n2a 00 ff \r\n> "},
+		{"spi 0 m3 2a\r", "spi 0 m3 2a\r\n2a \r\n> "},
+		{"spi\r", "spi\r\n0: 5 Hz\r\n> "},
+		{"spi 1 2a\r", "spi 1 2a\r\nrepl: no device with this index\r\n> "},
+		{"spi 0\r", "spi 0\r\nusage: spi [<index> [m<mode>] <hex byte>...]\r\n> "},
+		{"spi 0 m4 2a\r", "spi 0 m4 2a\r\nusage: spi [<index> [m<mode>] <hex byte>...]\r\n> "},
+		{"spi x 2a\r", "spi x 2a\r\nusage: spi [<index> [m<mode>] <hex byte>...]\r\n> "},
+		{"spi -1 2a\r", "spi -1 2a\r\nusage: spi [<index> [m<mode>] <hex byte>...]\r\n> "},
+		{"spi 0 100\r", "spi 0 100\r\nusage: spi [<index> [m<mode>] <hex byte>...]\r\n> "},
+		{"spi 0 zz\r", "spi 0 zz\r\nusage: spi [<index> [m<mode>] <hex byte>...]\r\n> "},
 	} {
 		port := &fakePort{in: []byte(test.in)}
-		r := REPL{Port: port, Commands: []Command{SPI("dev", &spi.Conn{Bus: loopback{}}, spi.Mode0)}}
+		r := REPL{Port: port, Commands: []Command{SPI(&spi.Conn{Bus: loopback{}, Frequency: 5})}}
 		r.Poll()
 		if string(port.out) != test.out {
 			t.Errorf("output is %q, want %q", port.out, test.out)
@@ -148,9 +157,42 @@ func TestDisplay(t *testing.T) {
 		{"spin 1", ""},
 	} {
 		s := &fakeScreen{}
-		err := Display("lcd", s).Run(nil, strings.Fields(test.in))
+		err := Display(nil, s).Run(nil, strings.Fields("1 "+test.in))
 		if s.log != test.log || (err == ErrUsage) != (test.log == "") {
 			t.Errorf("%q: log is %q, error is %v, want %q", test.in, s.log, err, test.log)
+		}
+	}
+}
+
+func TestParseUint(t *testing.T) {
+	for _, test := range []struct {
+		s           string
+		base, limit uint32
+		want        uint32
+		ok          bool
+	}{
+		{"0", 10, 3, 0, true},
+		{"3", 10, 3, 3, true},
+		{"4", 10, 3, 0, false},
+		{"32767", 10, 32767, 32767, true},
+		{"32768", 10, 32767, 0, false},
+		{"0fF", 16, 255, 255, true},
+		{"100", 16, 255, 0, false},
+		{"ffffffff", 16, 0xffffffff, 0xffffffff, true},
+		{"100000000", 16, 0xffffffff, 0, false},
+		{"99999999999999999999", 10, 0xffffffff, 0, false},
+		{"", 10, 9, 0, false},
+		{"-1", 10, 9, 0, false},
+		{"a", 10, 99, 0, false},
+		{"g", 16, 99, 0, false},
+		{"/", 10, 0xffffffff, 0, false},
+		{":", 10, 0xffffffff, 0, false},
+		{"\x11", 10, 0xffffffff, 0, false},
+		{"\x01", 16, 0xffffffff, 0, false},
+	} {
+		got, err := parseUint(test.s, test.base, test.limit)
+		if got != test.want || (err == nil) != test.ok {
+			t.Errorf("%q: got %d, %v", test.s, got, err)
 		}
 	}
 }

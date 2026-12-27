@@ -4,6 +4,7 @@ package gpio
 
 import (
 	"device/rp"
+	"strconv"
 
 	"tinygo.org/x/drivers/internal/rp2040"
 )
@@ -45,4 +46,13 @@ func (p OutputPin) Set(active bool) {
 	} else {
 		rp.SIO.GPIO_OUT_CLR.Set(mask)
 	}
+}
+
+// String returns the pin number and the polarity.
+func (p OutputPin) String() string {
+	s := "GP" + strconv.Itoa(int(p&^activeLow))
+	if p&activeLow != 0 {
+		return s + ", active low"
+	}
+	return s + ", active high"
 }

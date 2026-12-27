@@ -31,6 +31,9 @@ func (l *led) Set(active bool) {
 	}
 }
 
+// String describes the LED.
+func (l *led) String() string { return "LED0" }
+
 var (
 	led0 = (*led)(unsafe.Pointer(uintptr(0x40028000)))
 
@@ -43,8 +46,8 @@ var (
 	console = &repl.REPL{
 		Port: machine.Serial,
 		Commands: []repl.Command{
-			repl.Output("led", led0),
-			repl.Display("lcd", display),
+			repl.Output(led0),
+			repl.Display(display),
 			{Name: "show", Usage: "", Run: show},
 		},
 	}

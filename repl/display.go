@@ -15,12 +15,14 @@ type Screen interface {
 	Command(code uint8, data []byte) error
 }
 
-// Display returns a command that draws on a display and sends commands to its controller.
-func Display(name string, d Screen) Command {
-	return Command{
-		Name:  name,
-		Usage: "fill <rrggbb> | rect <x> <y> <w> <h> <rrggbb> | rotate <0-3> | cmd <hex byte>...",
-		Run: func(out Port, args []string) error {
+// Display returns the lcd command, which draws on a display and sends commands to its controller.
+func Display(displays ...Screen) Command {
+	return indexed("lcd", "fill <rrggbb> | rect <x> <y> <w> <h> <rrggbb> | rotate <0-3> | cmd <hex byte>...", displays,
+		func(d Screen) string {
+			w, h := d.Size()
+			return strconv.Itoa(int(w)) + "x" + strconv.Itoa(int(h))
+		},
+		func(out Port, d Screen, args []string) error {
 			if len(args) < 2 {
 				return ErrUsage
 			}
@@ -36,7 +38,7 @@ func Display(name string, d Screen) Command {
 			case verb == "rect" && len(args) == 5:
 				var v [4]int16
 				for i := range v {
-					n, err := strconv.ParseInt(args[i], 10, 16)
+					n, err := parseUint(args[i], 10, 0x7fff)
 					if err != nil {
 						return ErrUsage
 					}
@@ -48,8 +50,8 @@ func Display(name string, d Screen) Command {
 				}
 				return d.FillRectangle(v[0], v[1], v[2], v[3], c)
 			case verb == "rotate" && len(args) == 1:
-				n, err := strconv.ParseUint(args[0], 10, 8)
-				if err != nil || n > 3 {
+				n, err := parseUint(args[0], 10, 3)
+				if err != nil {
 					return ErrUsage
 				}
 				return d.SetRotation(drivers.Rotation(n))
@@ -62,12 +64,11 @@ func Display(name string, d Screen) Command {
 			default:
 				return ErrUsage
 			}
-		},
-	}
+		})
 }
 
 func parseColor(s string) (color.RGBA, error) {
-	n, err := strconv.ParseUint(s, 16, 24)
+	n, err := parseUint(s, 16, 0xffffff)
 	if err != nil || len(s) != 6 {
 		return color.RGBA{}, ErrUsage
 	}
