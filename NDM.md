@@ -1,6 +1,6 @@
 # New driver model: GPIO, SPI, I2C, REPL and DWC2 USB host
 
-Status: draft 29, 2026-12-27. This is the design for the `ndm` branch.
+Status: draft 30, 2026-12-27. This is the design for the `ndm` branch.
 
 | Package | State |
 |---|---|
@@ -152,6 +152,18 @@ type Controller interface {
 - `Transfer` on a bulk endpoint waits for completion, with a timeout.
 - `Transfer` on an interrupt endpoint has one packet, and returns `ErrNAK` immediately if the device has no data.
 - `Device` contains its parent hub and port, because split transactions need them.
+
+### There is no root hub
+
+**A controller has a port. A hub is a device that has more ports.** `Host` does not show the controller as a hub, and `usb 0 tree` starts at the first device. That device has address 1 and no parent.
+
+Linux and U-Boot show each controller as a root hub. This is a convention of their software, and USB does not require it. No packet goes to a root hub, because the root port is a register of the controller. The driver answers the hub requests itself, with descriptors that it supplies.
+
+- **The convention has value for Linux.** One hub driver operates all ports, and programs see all ports in the same way.
+- **It has little value here.** `Port` and `ResetPort` are two small methods, and the root port and the hubs use the same code to attach a device.
+- **The DWC2 and the MUSB have one root port.** For a controller with more, for example xHCI, the interface needs the number of ports, and a port number in both methods.
+
+### USB test package
 
 `internal/usbtest` has a simulated controller, hubs and devices. The tests of `usbhcd`, `usbhid` and `usbmsc` use it.
 
