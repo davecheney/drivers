@@ -1,6 +1,6 @@
 # New driver model: GPIO, SPI, I2C, REPL and DWC2 USB host
 
-Status: draft 28, 2026-12-27. This is the design for the `ndm` branch.
+Status: draft 29, 2026-12-27. This is the design for the `ndm` branch.
 
 | Package | State |
 |---|---|
@@ -14,12 +14,13 @@ Status: draft 28, 2026-12-27. This is the design for the `ndm` branch.
 | `dma` | Buffers for the BCM283x |
 | `usbhost` | Hubs, and the DWC2 controller |
 | `usbhid`, `usbmsc` | Keyboard, mouse and disk |
+| `eth` | The LAN9512 and LAN9514 of the Raspberry Pi |
 | `mmc`, `block` | Design only, not agreed, on hold. See [Storage](#storage) |
 | `framebuffer` | The BCM283x and the BCM2711 |
 
 ## Goal
 
-This design has seven parts. The driver parts use the same rules for construction and `Start`.
+This design has eight parts. The driver parts use the same rules for construction and `Start`.
 
 - **A GPIO output pin** is the small proof. It shows that a driver behind an interface can cost the same as `machine.Pin`.
 - **An SPI bus with an ST7735 display** shows how a device uses a bus.
@@ -28,6 +29,7 @@ This design has seven parts. The driver parts use the same rules for constructio
 - **USB host** is the main work.
 - **An SD card** shows a device that a program opens at run time.
 - **A framebuffer** shows a device that is only memory.
+- **Ethernet** shows a USB device that moves frames for a network stack.
 
 A TinyGo program can use a keyboard, a mouse and a disk on the USB port of these boards:
 
@@ -42,7 +44,7 @@ All four use the same DWC2 controller, so they need one controller driver.
 
 The GPIO, SPI and I2C parts use the RP2040.
 
-Everything else is out of scope: other USB controllers, other boards, and Ethernet.
+Everything else is out of scope: other USB controllers and other boards.
 
 ## Package rule
 
@@ -786,6 +788,55 @@ err = HDMI.Start(framebuffer.Mode1280x720)
 - **Host tests** check the message to the firmware, and refuse incorrect replies.
 - **QEMU's `raspi1ap` machine** supports the mailbox message. A screenshot shows the result. QEMU has no caches, so it cannot find a missing `Flush`.
 
+## Ethernet
+
+The LAN9512 and the LAN9514 of the Pi 1B, 2B and 3B are a USB hub with an Ethernet device behind it. The device has the USB ID `0424:ec00`.
+
+```go
+nic = &eth.LAN95xx{MAC: eth.VideoCoreMAC}
+
+usb = &usbhost.Host{
+	Controller: usbhost.NewDWC2(),
+	Drivers:    []usbhost.Driver{nic},
+}
+```
+
+```go
+func (d *LAN95xx) Link() bool
+func (d *LAN95xx) Send(frame []byte) error
+func (d *LAN95xx) Receive(frame []byte) (int, error) // 0 if there is no frame
+```
+
+- **The driver moves frames and has no network stack.** The example connects it to `lneto`. Another stack can use the same three methods.
+- **`eth` has no interface.** It has only one driver, and no function that accepts two.
+- **`MAC` is a function,** because the board has no EEPROM for the address. `VideoCoreMAC` asks the firmware for it with tag `0x10003`. The driver calls it when the device attaches.
+- **It is a `usbhost.Driver`.** It does not know which controller it uses.
+
+### Frames
+
+- **`Receive` does not wait.** The device sends an empty packet when it has no frame. Linux selects NAK instead, but `usbhost` repeats a bulk transfer after a NAK until its timeout.
+- **One transfer has one frame.** The device can put more frames in one transfer, which is faster and needs a larger buffer. `Receive` accepts more than one frame, but the driver does not request it.
+- **`Send` adds an empty packet if the transfer fills its last USB packet,** as Linux does.
+- **The buffers are part of `LAN95xx`.** `Send` and `Receive` do not allocate memory.
+
+### Link
+
+**`Attach` does not wait for a cable.** `Poll` reads the PHY one time each second. When there is a link, it sets the device to full or half duplex, as the PHY agreed with the other end.
+
+### Example
+
+`examples/eth` operates USB, the driver and the stack from one loop, because the BCM2835 has no goroutines in TinyGo. It has one connection at a time. It does not renew its address.
+
+### Tests
+
+- **Host tests** use a simulated LAN95xx on the bus of `internal/usbtest`. It refuses registers and frames that the device does not accept.
+- **QEMU has no LAN95xx.** It checks only the start of the example and the request for the MAC address.
+
+### Later
+
+- **Other devices,** for example CDC Ethernet, or the CPSW of the BeagleBone Black. The second one shows whether `eth` needs an interface.
+- **More frames in one transfer,** if the speed is important.
+
 ## Console
 
 `console` shows text on a framebuffer. It is a device that takes a `Buffer`, as an SPI display takes a `spi.Conn`.
@@ -921,6 +972,8 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 | `usbhost`, `dwc2.go` | The controller driver | BCM2835, BCM2836, BCM2837 |
 | `usbhost`, `musb.go` | The controller driver | AM335x |
 | `usbhid`, `usbmsc` | The class drivers | all |
+| `eth` | `LAN95xx`, a USB driver | all |
+| `eth`, `videocore.go` | The MAC address of the board | BCM2835, BCM2836, BCM2837, BCM2711 |
 | `framebuffer` | `Buffer`, `Flush`, and one file for each controller | BCM2835, BCM2836, BCM2837, BCM2711 |
 | `console` | Text on a `Buffer`, with a font from `tinyfont` | all |
 | `examples/console` | A REPL on a monitor | `beaglebone-black` |
@@ -929,6 +982,7 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 | `examples/macropad-rp2040` | Shows the keys, the encoder and an I2C scan on the display | `macropad-rp2040` |
 | `examples/macropad-rp2040-synth` | A small synthesizer | `macropad-rp2040` |
 | `examples/usbhost` | Prints keys, mouse motion and the start of a disk | the four boards |
+| `examples/eth` | A web server that gets its address with DHCP | the 1B, 2B and 3B |
 | `examples/framebuffer` | Colour bars, and a zoom into the Mandelbrot set | the four boards and the Pi 4B |
 
 - **`gpio` is the first package.** It receives a new chip family or a new feature only when another driver in the fork needs it.
@@ -954,6 +1008,8 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 | 1 | `usbhost`, with attach and removal in `Poll`, the fake controller and unit tests | Complete |
 | 2 | `dwc2.go`, with cache maintenance. It needs the hardware checks | Keyboard, mouse and disk on the Zero W. High-speed disks on the Pi 1B, 2B and 3B |
 | 3 | Split transactions. They need the hardware checks | Keyboard and mouse on the Pi 1B, 2B and 3B |
+
+10. `eth` with the LAN95xx driver. This is written and needs the hardware checks.
 
 ## Hardware checks
 
@@ -1003,6 +1059,7 @@ The programs start from a 32-bit U-Boot, on the boot partition of the SD card. T
 | `framebuffer/mandelbrot`, one core | all | `tinygo build -target=raspberrypi-3b -opt=2 -o mandel.elf ./examples/framebuffer/mandelbrot` |
 | `framebuffer/mandelbrot`, four cores | 2B, 3B, 4B | `tinygo build -target=raspberrypi-3b -scheduler=cores -gc=leaking -opt=2 -o mandel4.elf ./examples/framebuffer/mandelbrot` |
 | `usbhost` | Zero W, 1B, 2B, 3B | `tinygo build -target=raspberrypi-3b -o usb.elf ./examples/usbhost` |
+| `eth` | 1B, 2B, 3B | `tinygo build -target=raspberrypi-3b -o eth.elf ./examples/eth` |
 
 Copy the ELF file to the boot partition. Then stop the automatic boot and start the program from the U-Boot prompt:
 
@@ -1111,6 +1168,20 @@ A 128x64 SPI module on a `pico` needs one more check, because of the note in the
 | 1B, 2B, 3B | Remove the keyboard while a key is pressed | The key is released, and the other devices continue to work |
 
 **The disk test is also the check of the cache maintenance.** If the bytes are different after each start, it is not correct.
+
+### Ethernet
+
+`examples/eth` prints `connect the Ethernet cable` when it is ready. The network needs a DHCP server.
+
+| Check | Expected result |
+|---|---|
+| Connect the cable | `link true`, `asking for an address`, and then `open http://` with the address |
+| `ping` the address for a minute | No packets are lost |
+| `ping -s 1472` | The same. These are the longest frames |
+| `ping -s 462` | The same. The reply and its header fill one USB packet of 512 bytes |
+| Open the address in a browser, and load the page 20 times | The number of the request increases |
+| Remove the cable for five seconds, and connect it again | `link false`, and then the same lines as at the start |
+| Connect to a port that has only 10 Mb/s or half duplex | `ping` loses no packets |
 
 ### PICO-8
 
