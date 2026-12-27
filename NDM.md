@@ -508,8 +508,21 @@ Both programs ran in simavr with a simulated display, and drew the same 400 fram
 
 - **These are the sizes with a trail of 120 points and 512 bytes of stack.** The new program did not fit. TinyGo puts a description of each type that enters an interface in RAM, also when nothing reads it. The new drivers have more interfaces. The last two rows are from a TinyGo prototype that removes the descriptions.
 - **Now the program fits, and runs on the MicroView.** It does not print the error of `Start`, which kept 200 bytes of types and text. The trail has 80 points. `examples/lorenz/microview.json` reserves 224 bytes of stack, and the program used 160 in simavr. It needs 2047 bytes of RAM with TinyGo 0.45.0, and 2017 with 0.46.0-dev.
+- **`spi` has the same speed as `machine.SPI`.** The table below compares them.
 - **An AVR pin is also one integer.** `Set` on a static pin is one `sbi` or `cbi` instruction.
 - **The clock is not faster than the maximum.** `machine.SPI` rounds a divisor of 3 to 2, so a 5 MHz device receives 8 MHz.
+
+This comparison uses the same compiler (0.46.0-dev), Lorenz loop, trail of 80 points, 224 bytes of stack and 8 MHz clock for each program. In simavr, all three sent the same data for 411 frames.
+
+| Display driver | Bus | Flash | RAM | Stack used | Cycles for each frame | Frames/s |
+|---|---|---:|---:|---:|---:|---:|
+| Old | `machine.SPI0` | 14587 | 1427 | 154 | 1476967 | 10.83 |
+| New | `machine.SPI0`, as a `spi.Bus` | 15491 | 1968 | 159 | 1473899 | 10.86 |
+| New | `spi.ATmega328P` | 15551 | 2017 | 160 | 1474021 | 10.85 |
+
+- **The bus driver costs 60 bytes of flash and 49 bytes of RAM more than `machine.SPI0`.**
+- **All the new drivers together cost 590 bytes of RAM more than the old ones.** 474 of them are type descriptions.
+- **To send the 384 bytes of a frame takes 24521 cycles, and 40791 with the old driver.** This is less than 3% of the frame, because the calculations use most of the time.
 
 `st7735` and `st7789` have no frame buffer, so their `Display` does nothing. The `lcd` command calls it after each change, and operates all three drivers.
 
