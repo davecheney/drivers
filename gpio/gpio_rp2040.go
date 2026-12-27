@@ -4,6 +4,9 @@ package gpio
 
 import (
 	"device/rp"
+	"runtime/interrupt"
+	"runtime/volatile"
+	"unsafe"
 
 	"tinygo.org/x/drivers/internal/ascii"
 	"tinygo.org/x/drivers/internal/rp2040"
@@ -129,6 +132,60 @@ func (p InputPin) setup() {
 // Get implements Input.
 func (p InputPin) Get() (active bool) {
 	return rp.SIO.GPIO_IN.HasBits(1<<(p&31)) != (p&InputPin(activeLow) != 0)
+}
+
+// OnChange implements Interrupt. The core that calls it runs the handler. It does not return an error.
+func (p InputPin) OnChange(handler func(active bool)) error {
+	offset := p & 31
+	enable, _ := changeRegisters()
+	group, mask := offset/8, uint32(anyEdge)<<(offset%8*4)
+
+	state := interrupt.Disable()
+	enable[group].ClearBits(mask)
+	changes[offset].pin, changes[offset].handler = p, handler
+	if handler != nil {
+		rawChanges()[group].Set(mask) // remove the changes before this call
+		enable[group].SetBits(mask)
+		interrupt.New(rp.IRQ_IO_IRQ_BANK0, handleChanges).Enable()
+	}
+	interrupt.Restore(state)
+	return nil
+}
+
+var changes [pins]struct {
+	pin     InputPin
+	handler func(active bool)
+}
+
+// Each pin has 4 bits in the interrupt registers, RP2040 datasheet 2.19.3.
+const anyEdge = 1<<2 | 1<<3
+
+func handleChanges(interrupt.Interrupt) {
+	_, status := changeRegisters()
+	for group := range status {
+		bits := status[group].Get()
+		rawChanges()[group].Set(bits) // before Get, so that a later change causes a new interrupt
+		for i := group * 8; bits != 0; i++ {
+			if c := &changes[i]; bits&anyEdge != 0 && c.handler != nil {
+				c.handler(c.pin.Get())
+			}
+			bits >>= 4
+		}
+	}
+}
+
+func rawChanges() *[4]volatile.Register32 {
+	return (*[4]volatile.Register32)(unsafe.Pointer(&rp.IO_BANK0.INTR0))
+}
+
+// changeRegisters returns the registers of this core.
+func changeRegisters() (enable, status *[4]volatile.Register32) {
+	if rp.SIO.CPUID.Get() == 0 {
+		return (*[4]volatile.Register32)(unsafe.Pointer(&rp.IO_BANK0.PROC0_INTE0)),
+			(*[4]volatile.Register32)(unsafe.Pointer(&rp.IO_BANK0.PROC0_INTS0))
+	}
+	return (*[4]volatile.Register32)(unsafe.Pointer(&rp.IO_BANK0.PROC1_INTE0)),
+		(*[4]volatile.Register32)(unsafe.Pointer(&rp.IO_BANK0.PROC1_INTS0))
 }
 
 // String returns the pin number and the polarity.

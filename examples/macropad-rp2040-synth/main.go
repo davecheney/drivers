@@ -58,7 +58,10 @@ var (
 	amplifier = gpio.NewOutput(14, gpio.ActiveHigh)
 	keys      = newKeys()
 
-	knob = encoders.NewQuadratureViaInterrupt(machine.ROT_B, machine.ROT_A)
+	knob = &encoders.Quadrature{
+		A: gpio.NewInputPullUp(17, gpio.ActiveLow),
+		B: gpio.NewInputPullUp(18, gpio.ActiveLow),
+	}
 )
 
 type synth struct {
@@ -75,7 +78,9 @@ func main() {
 	if err := screen.Start(); err != nil {
 		println("could not start the display:", err.Error())
 	}
-	knob.Configure(encoders.QuadratureConfig{Precision: 4})
+	if err := knob.Start(); err != nil {
+		println("could not start the encoder:", err.Error())
+	}
 
 	machine.NEOPIXEL.Configure(machine.PinConfig{Mode: machine.PinOutput})
 	leds := ws2812.NewWS2812(machine.NEOPIXEL)

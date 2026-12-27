@@ -53,7 +53,10 @@ var (
 	speaker = gpio.NewOutput(14, gpio.ActiveHigh)    // enables the amplifier
 	keys    = newKeys()
 
-	encoder = encoders.NewQuadratureViaInterrupt(machine.ROT_B, machine.ROT_A)
+	encoder = &encoders.Quadrature{
+		A: gpio.NewInputPullUp(17, gpio.ActiveLow),
+		B: gpio.NewInputPullUp(18, gpio.ActiveLow),
+	}
 
 	colors   [machine.NeopixelCount]color.RGBA
 	i2cFound [128]bool
@@ -76,7 +79,7 @@ func main() {
 	pixels.WriteColors(colors[:])
 
 	check("display", display.Start())
-	check("encoder", encoder.Configure(encoders.QuadratureConfig{Precision: 4}))
+	check("encoder", encoder.Start())
 
 	playTones()
 

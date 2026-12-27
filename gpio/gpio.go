@@ -30,6 +30,16 @@ type Input interface {
 	Get() (active bool)
 }
 
+// Interrupt is an input that calls a function when its signal changes.
+type Interrupt interface {
+	Input
+
+	// OnChange selects the function to call, or none if it is nil. The function runs in an
+	// interrupt handler, so it must not wait, allocate memory or use a bus.
+	// Two changes that are close together can cause one call, with the last state.
+	OnChange(handler func(active bool)) error
+}
+
 // Bank is a device that has a number of pins. The first pin is 0.
 // Its methods panic if the pin does not exist.
 type Bank interface {

@@ -1,10 +1,10 @@
 # New driver model: GPIO, SPI, I2C, REPL and DWC2 USB host
 
-Status: draft 31, 2026-12-27. This is the design for the `ndm` branch.
+Status: draft 32, 2026-12-27. This is the design for the `ndm` branch.
 
 | Package | State |
 |---|---|
-| `gpio` | RP2040 output pins and open-drain pins. ATmega328P output pins. Raspberry Pi banks, with output and input pins |
+| `gpio` | RP2040 output pins, open-drain pins, and inputs with interrupts. ATmega328P output pins. Raspberry Pi banks, with output and input pins |
 | `i2c` | RP2040 controller and a bus in software |
 | `repl` | `Output`, `SPI`, `I2C` and `Display` commands |
 | `spi` | RP2040 and ATmega328P controllers, and `Do` |
@@ -14,6 +14,7 @@ Status: draft 31, 2026-12-27. This is the design for the `ndm` branch.
 | `dma` | Buffers for the BCM283x |
 | `usbhcd` | Hubs, and the DWC2 controller |
 | `usbhid`, `usbmsc` | Keyboard, mouse and disk |
+| `encoders` | A rotary encoder on two `gpio.Interrupt` pins |
 | `eth` | The LAN9512 and LAN9514 of the Raspberry Pi |
 | `sdhcd`, `cyw43` | Design only. See [SDIO](#sdio) |
 | `sdcard`, `block` | Design only, not agreed, on hold. See [Storage](#storage) |
@@ -342,19 +343,20 @@ On the RP2040, `NewInputPullUp` returns an input pin for a switch to ground. The
 
 ### Pin interrupts
 
-This part is a design, and there is no code. The RP2040 is the first chip, and a rotary encoder is the first device.
+The RP2040 is the first chip, and the rotary encoder in `encoders` is the first device.
 
 ```go
 // Interrupt is an input that calls a function when its signal changes.
 type Interrupt interface {
 	Input
 
-	// OnChange selects the function to call. It runs in an interrupt handler.
+	// OnChange selects the function to call, or none if it is nil.
+	// The function runs in an interrupt handler.
 	OnChange(handler func(active bool)) error
 }
 ```
 
-`machine.Pin.SetInterrupt` has three users in this repository, and none of them needs to select an edge.
+`machine.Pin.SetInterrupt` had three users in this repository, and none of them needs to select an edge. The infrared receiver and `sx126x` still use it.
 
 | Driver | Changes that it uses | Work in the handler |
 |---|---|---|
@@ -368,7 +370,7 @@ type Interrupt interface {
 - **The driver of the device calls `OnChange` in its `Start`.** The program only supplies the pins:
 
 ```go
-var knob = &encoder.Device{
+var knob = &encoders.Quadrature{
 	A: gpio.NewInputPullUp(17, gpio.ActiveLow),
 	B: gpio.NewInputPullUp(18, gpio.ActiveLow),
 }
@@ -386,7 +388,7 @@ The limits are:
 
 U-Boot has no interrupts in its GPIO class.
 
-**Not solved:** which core runs the handler on a chip with two cores. `machine` uses the core that calls `SetInterrupt`.
+The core that calls `OnChange` runs the handler, as in `machine`.
 
 ## SPI
 
@@ -1154,6 +1156,7 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 | `eth`, `videocore.go` | The MAC address of the board | BCM2835, BCM2836, BCM2837, BCM2711 |
 | `framebuffer` | `Buffer`, `Flush`, and one file for each controller | BCM2835, BCM2836, BCM2837, BCM2711 |
 | `console` | Text on a `Buffer`, with a font from `tinyfont` | all |
+| `encoders` | `Quadrature`, a rotary encoder | all, with pins that implement `gpio.Interrupt` |
 | `examples/console` | A REPL on a monitor | `beaglebone-black` |
 | `examples/gpio` | Blink | `pico` |
 | `examples/lorenz` | The Lorenz attractor | `examples/lorenz/microview.json`, on the MicroView, and `xiao-esp32c3` with an SSD1306 on I2C |
@@ -1164,7 +1167,7 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 | `examples/framebuffer` | Colour bars, and a zoom into the Mandelbrot set | the four boards and the Pi 4B |
 
 - **`gpio` is the first package.** It receives a new chip family or a new feature only when another driver in the fork needs it.
-- **The MacroPad examples also use drivers of the old model,** for the NeoPixels, the encoder and the speaker. `ndm` has no PIO, interrupts or PWM.
+- **The MacroPad examples also use drivers of the old model,** for the NeoPixels and the speaker. `ndm` has no PIO or PWM.
 - **`gpio` uses only `device/...`.** `spi` and `i2c` also call `machine.CPUFrequency`. None of them needs a change to TinyGo.
 - **`spi` and `repl` must not import `fmt`.** `encoding/hex` imports it, and added 42 KB to the SPI example. `strconv.ParseUint` adds 6 KB, because its errors quote the text. Use `internal/ascii` to parse and print numbers.
 - **The USB example needs a TinyGo build with the Pi targets.** TinyGo 0.45.0 does not have them.
@@ -1269,6 +1272,14 @@ To load the program on the serial line in place of the SD card, build with `-no-
 | `examples/i2c` | nothing | Both scans print an empty line |
 | `examples/tmp102` | TMP102 on GP4 (SDA) and GP5 (SCL) | A temperature each second. Without the sensor, an error each second |
 | `examples/amg88xx` | AMG88xx on GP4 (SDA) and GP5 (SCL), and the [ST7735](#st7735) panel | A heat picture of 8x8 squares. A hand in front of the sensor changes it |
+
+The rotary encoder check is for the MacroPad RP2040. Its target is `macropad-rp2040`.
+
+| Check of `examples/encoders/quadrature-interrupt` | Expected result |
+|---|---|
+| Turn the encoder clockwise by one position | One `position` line, one higher or one lower than the last |
+| Turn it back by one position | The last number again |
+| Turn it fast by a full turn, and then back | The number from the start |
 
 - **CS must be high from startup until the first command,** and must not go high before the last clock edge.
 - **`Write` with more than 8 bytes needs a check on hardware.** The receive FIFO overflows by design, and QEMU does not model that. `examples/st7735` does this.

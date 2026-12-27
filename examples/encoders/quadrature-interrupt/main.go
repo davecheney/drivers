@@ -1,28 +1,27 @@
-//go:build macropad_rp2040
-
+// This example prints the position of the rotary encoder of the Adafruit MacroPad RP2040.
 package main
 
 import (
-	"machine"
+	"time"
 
 	"tinygo.org/x/drivers/encoders"
+	"tinygo.org/x/drivers/gpio"
 )
 
-var (
-	enc = encoders.NewQuadratureViaInterrupt(machine.ROT_A, machine.ROT_B)
-)
+var knob = &encoders.Quadrature{
+	A: gpio.NewInputPullUp(18, gpio.ActiveLow),
+	B: gpio.NewInputPullUp(17, gpio.ActiveLow),
+}
 
 func main() {
-
-	enc.Configure(encoders.QuadratureConfig{
-		Precision: 4,
-	})
-
-	for oldValue := 0; ; {
-		if newValue := enc.Position(); newValue != oldValue {
-			println("value: ", newValue)
-			oldValue = newValue
+	if err := knob.Start(); err != nil {
+		println(err.Error())
+		return
+	}
+	for last := 0; ; time.Sleep(10 * time.Millisecond) {
+		if position := knob.Position(); position != last {
+			println("position", position)
+			last = position
 		}
 	}
-
 }
