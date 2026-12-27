@@ -142,7 +142,7 @@ func (p InputPin) OnChange(handler func(active bool)) error {
 
 	state := interrupt.Disable()
 	enable[group].ClearBits(mask)
-	changes[offset].pin, changes[offset].handler = p, handler
+	changePins[offset], changeHandlers[offset] = p, handler
 	if handler != nil {
 		rawChanges()[group].Set(mask) // remove the changes before this call
 		enable[group].SetBits(mask)
@@ -152,10 +152,11 @@ func (p InputPin) OnChange(handler func(active bool)) error {
 	return nil
 }
 
-var changes [pins]struct {
-	pin     InputPin
-	handler func(active bool)
-}
+// These are two arrays because the garbage collector then has one root in place of 30.
+var (
+	changePins     [pins]InputPin
+	changeHandlers [pins]func(active bool)
+)
 
 // Each pin has 4 bits in the interrupt registers, RP2040 datasheet 2.19.3.
 const anyEdge = 1<<2 | 1<<3
@@ -166,8 +167,8 @@ func handleChanges(interrupt.Interrupt) {
 		bits := status[group].Get()
 		rawChanges()[group].Set(bits) // before Get, so that a later change causes a new interrupt
 		for i := group * 8; bits != 0; i++ {
-			if c := &changes[i]; bits&anyEdge != 0 && c.handler != nil {
-				c.handler(c.pin.Get())
+			if handler := changeHandlers[i]; bits&anyEdge != 0 && handler != nil {
+				handler(changePins[i].Get())
 			}
 			bits >>= 4
 		}
