@@ -2,9 +2,8 @@
 package spi
 
 import (
-	"strconv"
-
 	"tinygo.org/x/drivers/gpio"
+	"tinygo.org/x/drivers/internal/ascii"
 )
 
 // Mode is the clock polarity and phase. Bit 1 is CPOL and bit 0 is CPHA.
@@ -64,7 +63,7 @@ func Do[T any](c *Conn, mode Mode, arg T, fn func(tx Tx, arg T) error) error {
 
 // String returns the wires and the maximum clock frequency.
 func (c *Conn) String() string {
-	s := strconv.FormatUint(uint64(c.Frequency), 10) + " Hz"
+	s := string(ascii.AppendUint(nil, uint(c.Frequency/1000))) + " kHz"
 	if cs, ok := c.CS.(interface{ String() string }); ok {
 		s = "CS " + cs.String() + ", " + s
 	}

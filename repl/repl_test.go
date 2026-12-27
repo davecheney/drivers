@@ -103,7 +103,7 @@ func TestSPI(t *testing.T) {
 	for _, test := range []struct{ in, out string }{
 		{"spi 0 2a 0 FF\r", "spi 0 2a 0 FF\r\n2a 00 ff \r\n> "},
 		{"spi 0 m3 2a\r", "spi 0 m3 2a\r\n2a \r\n> "},
-		{"spi\r", "spi\r\n0: 5 Hz\r\n> "},
+		{"spi\r", "spi\r\n0: 5 kHz\r\n> "},
 		{"spi 1 2a\r", "spi 1 2a\r\nrepl: no device with this index\r\n> "},
 		{"spi 0\r", "spi 0\r\nusage: spi [<index> [m<mode>] <hex byte>...]\r\n> "},
 		{"spi 0 m4 2a\r", "spi 0 m4 2a\r\nusage: spi [<index> [m<mode>] <hex byte>...]\r\n> "},
@@ -113,7 +113,7 @@ func TestSPI(t *testing.T) {
 		{"spi 0 zz\r", "spi 0 zz\r\nusage: spi [<index> [m<mode>] <hex byte>...]\r\n> "},
 	} {
 		port := &fakePort{in: []byte(test.in)}
-		r := REPL{Port: port, Commands: []Command{SPI(&spi.Conn{Bus: loopback{}, Frequency: 5})}}
+		r := REPL{Port: port, Commands: []Command{SPI(&spi.Conn{Bus: loopback{}, Frequency: 5000})}}
 		r.Poll()
 		if string(port.out) != test.out {
 			t.Errorf("output is %q, want %q", port.out, test.out)

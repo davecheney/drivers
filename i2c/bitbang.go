@@ -1,10 +1,10 @@
 package i2c
 
 import (
-	"strconv"
 	"time"
 
 	"tinygo.org/x/drivers/gpio"
+	"tinygo.org/x/drivers/internal/ascii"
 )
 
 // BitBang is a bus that software drives. It operates on any two pins.
@@ -160,5 +160,5 @@ func (b *BitBang) String() string {
 			s += wire.name + pin.String() + ", "
 		}
 	}
-	return s + strconv.FormatUint(uint64(b.frequency), 10) + " Hz"
+	return s + ascii.Itoa(int(b.frequency/1000)) + " kHz"
 }

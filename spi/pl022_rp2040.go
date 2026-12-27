@@ -5,8 +5,8 @@ package spi
 import (
 	"device/rp"
 	"machine"
-	"strconv"
 
+	"tinygo.org/x/drivers/internal/ascii"
 	"tinygo.org/x/drivers/internal/rp2040"
 )
 
@@ -134,12 +134,12 @@ func (b *PL022) transfer(w, r []byte) {
 
 // String returns the pins of the bus.
 func (b *PL022) String() string {
-	s := "SCK GP" + strconv.Itoa(int(b.sck))
+	s := "SCK GP" + ascii.Itoa(int(b.sck))
 	if b.sdo != NoPin {
-		s += ", SDO GP" + strconv.Itoa(int(b.sdo))
+		s += ", SDO GP" + ascii.Itoa(int(b.sdo))
 	}
 	if b.sdi != NoPin {
-		s += ", SDI GP" + strconv.Itoa(int(b.sdi))
+		s += ", SDI GP" + ascii.Itoa(int(b.sdi))
 	}
 	return s
 }

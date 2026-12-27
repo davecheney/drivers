@@ -4,8 +4,8 @@ package gpio
 
 import (
 	"device/rp"
-	"strconv"
 
+	"tinygo.org/x/drivers/internal/ascii"
 	"tinygo.org/x/drivers/internal/rp2040"
 )
 
@@ -50,7 +50,7 @@ func (p OutputPin) Set(active bool) {
 
 // String returns the pin number and the polarity.
 func (p OutputPin) String() string {
-	s := "GP" + strconv.Itoa(int(p&^activeLow))
+	s := "GP" + ascii.Itoa(int(p&^activeLow))
 	if p&activeLow != 0 {
 		return s + ", active low"
 	}
@@ -93,5 +93,5 @@ func (p OpenDrainPin) Get() (low bool) {
 
 // String returns the pin number.
 func (p OpenDrainPin) String() string {
-	return "GP" + strconv.Itoa(int(p))
+	return "GP" + ascii.Itoa(int(p))
 }

@@ -3,7 +3,8 @@ package i2c
 
 import (
 	"errors"
-	"strconv"
+
+	"tinygo.org/x/drivers/internal/ascii"
 )
 
 var (
@@ -48,7 +49,7 @@ func WriteRegister(c *Conn, register uint8, w []byte) error {
 
 // String returns the address and the wires.
 func (c *Conn) String() string {
-	s := "address 0x" + strconv.FormatUint(uint64(c.Address), 16)
+	s := "address 0x" + string(ascii.AppendHex(nil, c.Address, false))
 	if bus, ok := c.Bus.(interface{ String() string }); ok {
 		s += ", " + bus.String()
 	}

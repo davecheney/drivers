@@ -5,9 +5,9 @@ package i2c
 import (
 	"device/rp"
 	"machine"
-	"strconv"
 	"time"
 
+	"tinygo.org/x/drivers/internal/ascii"
 	"tinygo.org/x/drivers/internal/rp2040"
 )
 
@@ -152,6 +152,6 @@ func (b *RP2040) fail() error {
 
 // String returns the pins and the maximum clock frequency.
 func (b *RP2040) String() string {
-	return "SDA GP" + strconv.Itoa(int(b.sda)) + ", SCL GP" + strconv.Itoa(int(b.scl)) + ", " +
-		strconv.FormatUint(uint64(b.frequency), 10) + " Hz"
+	return "SDA GP" + ascii.Itoa(int(b.sda)) + ", SCL GP" + ascii.Itoa(int(b.scl)) + ", " +
+		ascii.Itoa(int(b.frequency/1000)) + " kHz"
 }

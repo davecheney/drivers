@@ -4,9 +4,9 @@ package usbmsc
 import (
 	"encoding/binary"
 	"errors"
-	"strconv"
 	"time"
 
+	"tinygo.org/x/drivers/internal/ascii"
 	"tinygo.org/x/drivers/usbhost"
 )
 
@@ -29,7 +29,7 @@ type SenseError struct {
 
 // Error implements error.
 func (e SenseError) Error() string {
-	return "usbmsc: disk error, key " + strconv.Itoa(int(e.Key)) + ", code " + strconv.Itoa(int(e.Code)) + ", qualifier " + strconv.Itoa(int(e.Qualifier))
+	return "usbmsc: disk error, key " + ascii.Itoa(int(e.Key)) + ", code " + ascii.Itoa(int(e.Code)) + ", qualifier " + ascii.Itoa(int(e.Qualifier))
 }
 
 const (
