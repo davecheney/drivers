@@ -1,11 +1,9 @@
 package ssd1306
 
-import "tinygo.org/x/drivers"
-
 // Registers
 const (
-	Address        = 0x3D
-	Address_128_32 = 0x3C
+	Address        = 0x3D // the D/C pin of the controller is high
+	Address_128_32 = 0x3C // the D/C pin is low, also on many 128x64 modules
 
 	SETCONTRAST                          = 0x81
 	DISPLAYALLON_RESUME                  = 0xA4
@@ -37,10 +35,4 @@ const (
 	LEFT_HORIZONTAL_SCROLL               = 0x27
 	VERTICAL_AND_RIGHT_HORIZONTAL_SCROLL = 0x29
 	VERTICAL_AND_LEFT_HORIZONTAL_SCROLL  = 0x2A
-
-	EXTERNALVCC  VccMode = 0x1
-	SWITCHCAPVCC VccMode = 0x2
-
-	NO_ROTATION  = drivers.Rotation0
-	ROTATION_180 = drivers.Rotation180
 )

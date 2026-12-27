@@ -140,11 +140,16 @@ func (s *fakeScreen) Command(code uint8, data []byte) error {
 	return nil
 }
 
+func (s *fakeScreen) Display() error {
+	s.log += " show"
+	return nil
+}
+
 func TestDisplay(t *testing.T) {
 	for _, test := range []struct{ in, log string }{
-		{"fill ff8001", "fill 0 0 128 160 {255 128 1 255}"},
-		{"rect 1 2 3 4 0000ff", "fill 1 2 3 4 {0 0 255 255}"},
-		{"rotate 3", "rotate 3"},
+		{"fill ff8001", "fill 0 0 128 160 {255 128 1 255} show"},
+		{"rect 1 2 3 4 0000ff", "fill 1 2 3 4 {0 0 255 255} show"},
+		{"rotate 3", "rotate 3 show"},
 		{"cmd 36 c8", "command 36 c8"},
 		{"cmd 21", "command 21 "},
 		{"", ""},

@@ -1,4 +1,4 @@
-// Package ssd1306 implements a driver for the SSD1306 led matrix controller, it comes in various colors and screen sizes.
+// Package ssd1306 implements a driver for the SSD1306 OLED controller, which is available with various panel sizes.
 //
 // Datasheet: https://cdn-shop.adafruit.com/datasheets/SSD1306.pdf
 package ssd1306 // import "tinygo.org/x/drivers/ssd1306"
@@ -9,215 +9,165 @@ import (
 	"time"
 
 	"tinygo.org/x/drivers"
+	"tinygo.org/x/drivers/gpio"
 	"tinygo.org/x/drivers/pixel"
 )
 
 var (
-	errBufferSize = errors.New("invalid size buffer")
-	errOutOfRange = errors.New("out of screen range")
+	errBufferSize  = errors.New("ssd1306: buffer length does not match the display size")
+	errOutOfBounds = errors.New("ssd1306: rectangle is outside the display area")
+	errRotation    = errors.New("ssd1306: rotation is not 0 or 180 degrees")
+	errCommand     = errors.New("ssd1306: command is too long")
+	errSize        = errors.New("ssd1306: size is not possible")
 )
 
-type ResetValue [2]byte
-
-// Device wraps I2C or SPI connection.
+// Device is a display with a frame buffer. Display shows the buffer on the panel.
+// Set the exported fields before Start and do not change them after it.
 type Device struct {
-	bus       Buser
-	buffer    []byte
-	width     int16
-	height    int16
-	vccState  VccMode
-	canReset  bool
-	resetCol  ResetValue
-	resetPage ResetValue
-	rotation  drivers.Rotation
+	Conn  Conn        // an I2C or an SPI
+	Reset gpio.Output // optional
+
+	Width, Height int16            // the default is 128x64
+	ColumnOffset  int16            // position of the panel in the display memory for Rotation0
+	Rotation      drivers.Rotation // Rotation0 or Rotation180, SetRotation changes it after Start
+	ExternalVCC   bool             // the module supplies the panel voltage, the default is the charge pump
+
+	buffer []byte
+	cmd    [8]byte
 }
 
-// Config is the configuration for the display
-type Config struct {
-	Width    int16
-	Height   int16
-	VccState VccMode
-	Address  uint16
-	// ResetCol and ResetPage are used to reset the screen to 0x0
-	// This is useful for some screens that have a different size than 128x64
-	// For example, the Thumby's screen is 72x40
-	// The default values are normally set automatically based on the size.
-	// If you're using a different size, you might need to set these values manually.
-	ResetCol  ResetValue
-	ResetPage ResetValue
-	Rotation  drivers.Rotation
+// Start resets the display, sets it up and clears it. It allocates the frame buffer.
+func (d *Device) Start() error {
+	if d.Width == 0 {
+		d.Width = 128
+	}
+	if d.Height == 0 {
+		d.Height = 64
+	}
+	if d.Width < 0 || d.ColumnOffset < 0 || int(d.Width)+int(d.ColumnOffset) > 128 ||
+		d.Height < 16 || d.Height > 64 || d.Height%8 != 0 {
+		return errSize
+	}
+	if d.buffer == nil {
+		d.buffer = make([]byte, int(d.Width)*int(d.Height)/8)
+	}
+
+	if d.Reset != nil {
+		d.Reset.Set(true)
+		time.Sleep(10 * time.Millisecond)
+		d.Reset.Set(false)
+		time.Sleep(time.Millisecond)
+	}
+
+	pump, precharge := byte(0x14), byte(0xF1)
+	if d.ExternalVCC {
+		pump, precharge = 0x10, 0x22
+	}
+	pins, contrast := d.panel()
+	if err := d.Conn.send([]byte{
+		DISPLAYOFF,
+		SETDISPLAYCLOCKDIV, 0x80,
+		SETMULTIPLEX, byte(d.Height - 1),
+		SETDISPLAYOFFSET, 0,
+		SETSTARTLINE,
+		CHARGEPUMP, pump,
+		MEMORYMODE, 0, // horizontal
+		SETCOMPINS, pins,
+		SETCONTRAST, contrast,
+		SETPRECHARGE, precharge,
+		SETVCOMDETECT, 0x40,
+		DISPLAYALLON_RESUME,
+		NORMALDISPLAY,
+		DEACTIVATE_SCROLL,
+	}, nil); err != nil {
+		return err
+	}
+	if err := d.SetRotation(d.Rotation); err != nil {
+		return err
+	}
+	if err := d.ClearDisplay(); err != nil {
+		return err
+	}
+	return d.Sleep(false)
 }
 
-type Buser interface {
-	configure(address uint16, size int16) []byte // configure the bus and return the image buffer to use
-	command(cmd uint8) error                     // send a command to the display
-	flush() error                                // send the image to the display, faster than "tx()" in i2c case since avoids slice copy
-	tx(data []byte, isCommand bool) error        // generic transmit function
-}
-
-type VccMode uint8
-
-// Configure initializes the display with default configuration
-func (d *Device) Configure(cfg Config) {
-	var zeroReset ResetValue
-	if cfg.Width != 0 {
-		d.width = cfg.Width
-	} else {
-		d.width = 128
-	}
-	if cfg.Height != 0 {
-		d.height = cfg.Height
-	} else {
-		d.height = 64
-	}
-	if cfg.VccState != 0 {
-		d.vccState = cfg.VccState
-	} else {
-		d.vccState = SWITCHCAPVCC
-	}
-	if cfg.ResetCol != zeroReset {
-		d.resetCol = cfg.ResetCol
-	} else {
-		d.resetCol = ResetValue{0, uint8(d.width - 1)}
-	}
-	if cfg.ResetPage != zeroReset {
-		d.resetPage = cfg.ResetPage
-	} else {
-		d.resetPage = ResetValue{0, uint8(d.height/8) - 1}
-	}
-	d.canReset = cfg.Address != 0 || d.width != 128 || d.height != 64 // I2C or not 128x64
-
-	d.buffer = d.bus.configure(cfg.Address, d.width*d.height/8)
-
-	time.Sleep(100 * time.Nanosecond)
-	d.Command(DISPLAYOFF)
-	d.Command(SETDISPLAYCLOCKDIV)
-	d.Command(0x80)
-	d.Command(SETMULTIPLEX)
-	d.Command(uint8(d.height - 1))
-	d.Command(SETDISPLAYOFFSET)
-	d.Command(0x0)
-	d.Command(SETSTARTLINE | 0x0)
-	d.Command(CHARGEPUMP)
-	if d.vccState == EXTERNALVCC {
-		d.Command(0x10)
-	} else {
-		d.Command(0x14)
-	}
-	d.Command(MEMORYMODE)
-	d.Command(0x00)
-
-	d.SetRotation(cfg.Rotation)
-
-	if (d.width == 128 && d.height == 64) || (d.width == 64 && d.height == 48) { // 128x64 or 64x48
-		d.Command(SETCOMPINS)
-		d.Command(0x12)
-		d.Command(SETCONTRAST)
-		if d.vccState == EXTERNALVCC {
-			d.Command(0x9F)
-		} else {
-			d.Command(0xCF)
+// panel returns the COM pins configuration and the contrast.
+func (d *Device) panel() (pins, contrast byte) {
+	switch [2]int16{d.Width, d.Height} {
+	case [2]int16{128, 64}, [2]int16{64, 48}:
+		if d.ExternalVCC {
+			return 0x12, 0x9F
 		}
-	} else if d.width == 128 && d.height == 32 { // 128x32
-		d.Command(SETCOMPINS)
-		d.Command(0x02)
-		d.Command(SETCONTRAST)
-		d.Command(0x8F)
-	} else if d.width == 96 && d.height == 16 { // 96x16
-		d.Command(SETCOMPINS)
-		d.Command(0x2)
-		d.Command(SETCONTRAST)
-		if d.vccState == EXTERNALVCC {
-			d.Command(0x10)
-		} else {
-			d.Command(0xAF)
+		return 0x12, 0xCF
+	case [2]int16{128, 32}:
+		return 0x02, 0x8F
+	case [2]int16{96, 16}:
+		if d.ExternalVCC {
+			return 0x02, 0x10
 		}
-	} else {
-		// fail silently, it might work
-		println("there's no configuration for this display's size")
-	}
-
-	d.Command(SETPRECHARGE)
-	if d.vccState == EXTERNALVCC {
-		d.Command(0x22)
-	} else {
-		d.Command(0xF1)
-	}
-	d.Command(SETVCOMDETECT)
-	d.Command(0x40)
-	d.Command(DISPLAYALLON_RESUME)
-	d.Command(NORMALDISPLAY)
-	d.Command(DEACTIVATE_SCROLL)
-	d.Command(DISPLAYON)
-
-}
-
-// Command sends a command to the display
-func (d *Device) Command(command uint8) {
-	d.bus.command(command)
-}
-
-// Tx sends data to the display; if isCommand is false, this also updates the image buffer.
-func (d *Device) Tx(data []byte, isCommand bool) error {
-	return d.bus.tx(data, isCommand)
-}
-
-// ClearBuffer clears the image buffer
-func (d *Device) ClearBuffer() {
-	for i := 0; i < len(d.buffer); i++ {
-		d.buffer[i] = 0
+		return 0x02, 0xAF
+	default:
+		return 0x12, 0x7F // the values after a reset
 	}
 }
 
-// ClearDisplay clears the image buffer and clear the display
-func (d *Device) ClearDisplay() {
-	d.ClearBuffer()
-	d.Display()
+// Command sends a command with up to 7 bytes of data to the display.
+func (d *Device) Command(code uint8, data []byte) error {
+	if len(data) >= len(d.cmd) {
+		return errCommand
+	}
+	d.cmd[0] = code
+	n := copy(d.cmd[1:], data)
+	return d.Conn.send(d.cmd[:1+n], nil)
 }
 
-// Display sends the whole buffer to the screen
+// Display sends the frame buffer to the panel.
 func (d *Device) Display() error {
-	// Reset the screen to 0x0
-	// This works fine with I2C
-	// In the 128x64 (SPI) screen resetting to 0x0 after 128 times corrupt the buffer
-	// Since we're printing the whole buffer, avoid resetting it in this case
-	if d.canReset {
-		d.Command(COLUMNADDR)
-		d.Command(d.resetCol[0])
-		d.Command(d.resetCol[1])
-		d.Command(PAGEADDR)
-		d.Command(d.resetPage[0])
-		d.Command(d.resetPage[1])
+	first := d.ColumnOffset
+	if d.Rotation == drivers.Rotation180 {
+		first = 128 - d.Width - d.ColumnOffset // the columns are in reverse order
 	}
-
-	return d.bus.flush()
+	copy(d.cmd[:], []byte{
+		COLUMNADDR, byte(first), byte(first + d.Width - 1),
+		PAGEADDR, 0, byte(d.Height/8 - 1),
+	})
+	return d.Conn.send(d.cmd[:6], d.buffer)
 }
 
-// SetPixel enables or disables a pixel in the buffer
-// color.RGBA{0, 0, 0, 255} is consider transparent, anything else
-// with enable a pixel on the screen
-func (d *Device) SetPixel(x int16, y int16, c color.RGBA) {
-	if x < 0 || x >= d.width || y < 0 || y >= d.height {
+// ClearBuffer clears the frame buffer.
+func (d *Device) ClearBuffer() {
+	clear(d.buffer)
+}
+
+// ClearDisplay clears the frame buffer and the panel.
+func (d *Device) ClearDisplay() error {
+	d.ClearBuffer()
+	return d.Display()
+}
+
+// SetPixel sets a pixel in the frame buffer. Black is off, and all other colors are on.
+// It ignores a position outside the display.
+func (d *Device) SetPixel(x, y int16, c color.RGBA) {
+	if x < 0 || x >= d.Width || y < 0 || y >= d.Height {
 		return
 	}
-	byteIndex := x + (y/8)*d.width
-	if c.R != 0 || c.G != 0 || c.B != 0 {
-		d.buffer[byteIndex] |= 1 << uint8(y%8)
+	i, bit := int(x)+int(y/8)*int(d.Width), byte(1)<<(y%8)
+	if c.R|c.G|c.B != 0 {
+		d.buffer[i] |= bit
 	} else {
-		d.buffer[byteIndex] &^= 1 << uint8(y%8)
+		d.buffer[i] &^= bit
 	}
 }
 
-// GetPixel returns if the specified pixel is on (true) or off (false)
-func (d *Device) GetPixel(x int16, y int16) bool {
-	if x < 0 || x >= d.width || y < 0 || y >= d.height {
+// GetPixel returns whether a pixel is on in the frame buffer.
+func (d *Device) GetPixel(x, y int16) bool {
+	if x < 0 || x >= d.Width || y < 0 || y >= d.Height {
 		return false
 	}
-	byteIndex := x + (y/8)*d.width
-	return (d.buffer[byteIndex] >> uint8(y%8) & 0x1) == 1
+	return d.buffer[int(x)+int(y/8)*int(d.Width)]>>(y%8)&1 != 0
 }
 
-// SetBuffer changes the whole buffer at once
+// SetBuffer copies buffer to the frame buffer.
 func (d *Device) SetBuffer(buffer []byte) error {
 	if len(buffer) != len(d.buffer) {
 		return errBufferSize
@@ -226,91 +176,69 @@ func (d *Device) SetBuffer(buffer []byte) error {
 	return nil
 }
 
-// GetBuffer returns the whole buffer
+// GetBuffer returns the frame buffer. Each byte has 8 pixels of one column, and bit 0 is the top one.
 func (d *Device) GetBuffer() []byte {
 	return d.buffer
 }
 
-// Size returns the current size of the display.
+// Size returns the size of the display.
 func (d *Device) Size() (w, h int16) {
-	return d.width, d.height
+	return d.Width, d.Height
 }
 
-// DrawBitmap copies the bitmap to the screen at the given coordinates.
+// DrawBitmap copies the bitmap to the frame buffer.
 func (d *Device) DrawBitmap(x, y int16, bitmap pixel.Image[pixel.Monochrome]) error {
 	width, height := bitmap.Size()
-	if x < 0 || x+int16(width) > d.width || y < 0 || y+int16(height) > d.height {
-		return errOutOfRange
+	if !d.contains(x, y, width, height) {
+		return errOutOfBounds
 	}
-
 	for i := 0; i < width; i++ {
 		for j := 0; j < height; j++ {
 			d.SetPixel(x+int16(i), y+int16(j), bitmap.Get(i, j).RGBA())
 		}
 	}
-
 	return nil
 }
 
-// Rotation returns the currently configured rotation.
-func (d *Device) Rotation() drivers.Rotation {
-	return d.rotation
-}
-
-// SetRotation changes the rotation of the device (clock-wise).
-func (d *Device) SetRotation(rotation drivers.Rotation) error {
-	d.rotation = rotation
-	switch d.rotation {
-	case drivers.Rotation0:
-		d.Command(SEGREMAP | 0x1) // Reverse horizontal mapping
-		d.Command(COMSCANDEC)     // Reverse vertical mapping
-	case drivers.Rotation180:
-		d.Command(SEGREMAP)   // Normal horizontal mapping
-		d.Command(COMSCANINC) // Normal vertical mapping
-	// nothing to do
-	default:
-		d.Command(SEGREMAP | 0x1) // Reverse horizontal mapping
-		d.Command(COMSCANDEC)     // Reverse vertical mapping
-	}
-	return nil
-}
-
-// Set the sleep mode for this display. When sleeping, the panel uses a lot
-// less power. The display won't show an image anymore, but the memory contents
-// should be kept.
-func (d *Device) Sleep(sleepEnabled bool) error {
-	if sleepEnabled {
-		d.Command(DISPLAYOFF)
-	} else {
-		d.Command(DISPLAYON)
-	}
-	return nil
-}
-
-// FillRectangle fills a rectangle at a given coordinates with a color
+// FillRectangle fills a rectangle in the frame buffer.
 func (d *Device) FillRectangle(x, y, width, height int16, c color.RGBA) error {
-	dw, dh := d.Size()
-
-	if x < 0 || y < 0 || width <= 0 || height <= 0 ||
-		x >= d.width || (x+width) > dw || y >= dh || (y+height) > dh {
-		return errOutOfRange
+	if !d.contains(x, y, int(width), int(height)) {
+		return errOutOfBounds
 	}
-
-	if x == 0 && y == 0 && width == dw && height == dh && c.R == 0 && c.G == 0 && c.B == 0 {
-		d.ClearDisplay()
-		return nil
-	}
-
 	for i := x; i < x+width; i++ {
 		for j := y; j < y+height; j++ {
 			d.SetPixel(i, j, c)
 		}
 	}
-
 	return nil
 }
 
-// SetScroll sets the vertical scrolling for the display, which is a NOP for this display.
-func (d *Device) SetScroll(line int16) {
-	return
+func (d *Device) contains(x, y int16, width, height int) bool {
+	return x >= 0 && y >= 0 && width > 0 && height > 0 &&
+		int(x)+width <= int(d.Width) && int(y)+height <= int(d.Height)
+}
+
+// SetRotation changes the rotation of the display. Call Display after it, because the
+// panel does not change the pixels that it already has.
+func (d *Device) SetRotation(rotation drivers.Rotation) error {
+	segments, scan := byte(SEGREMAP|1), byte(COMSCANDEC)
+	switch rotation {
+	case drivers.Rotation0:
+	case drivers.Rotation180:
+		segments, scan = SEGREMAP, COMSCANINC
+	default:
+		return errRotation
+	}
+	d.Rotation = rotation
+	d.cmd[0], d.cmd[1] = segments, scan
+	return d.Conn.send(d.cmd[:2], nil)
+}
+
+// Sleep turns the panel off or on. The display memory does not change.
+func (d *Device) Sleep(sleepEnabled bool) error {
+	code := uint8(DISPLAYON)
+	if sleepEnabled {
+		code = DISPLAYOFF
+	}
+	return d.Command(code, nil)
 }

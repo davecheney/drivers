@@ -1,59 +1,53 @@
+// This example moves a pixel across the display, and accepts commands from a serial terminal.
 package main
 
-// This example shows how to use SSD1306 OLED display driver over I2C and SPI.
-//
-// Check the `newSSD1306Display()` functions for I2C and SPI initializations.
-
 import (
-	"runtime"
-
 	"image/color"
+	"machine"
 	"time"
+
+	"tinygo.org/x/drivers/repl"
 )
 
+var console = &repl.REPL{
+	Port: machine.Serial,
+	Commands: []repl.Command{
+		repl.Display(display),
+	},
+}
+
 func main() {
-
-	display := newSSD1306Display()
-	display.ClearDisplay()
-
-	w, h := display.Size()
-	x := int16(0)
-	y := int16(0)
-	deltaX := int16(1)
-	deltaY := int16(1)
-
-	traceTime := time.Now().UnixMilli() + 1000
-	frames := 0
-	ms := runtime.MemStats{}
-
 	for {
-		pixel := display.GetPixel(x, y)
-		c := color.RGBA{255, 255, 255, 255}
-		if pixel {
-			c = color.RGBA{0, 0, 0, 255}
+		err := display.Start()
+		if err == nil {
+			err = bounce()
+		}
+		println(err.Error())
+		time.Sleep(time.Second)
+	}
+}
+
+// bounce changes each pixel in the path of a ball. It returns only after an error.
+func bounce() error {
+	w, h := display.Size()
+	x, y, dx, dy := int16(0), int16(0), int16(1), int16(1)
+	for {
+		console.Poll()
+		c := color.RGBA{R: 255, G: 255, B: 255, A: 255}
+		if display.GetPixel(x, y) {
+			c = color.RGBA{A: 255}
 		}
 		display.SetPixel(x, y, c)
-		display.Display()
-
-		x += deltaX
-		y += deltaY
-
-		if x == 0 || x == w-1 {
-			deltaX = -deltaX
+		if err := display.Display(); err != nil {
+			return err
 		}
-
-		if y == 0 || y == h-1 {
-			deltaY = -deltaY
+		if x+dx < 0 || x+dx >= w {
+			dx = -dx
 		}
-
-		frames++
-		now := time.Now().UnixMilli()
-		if now >= traceTime {
-			runtime.ReadMemStats(&ms)
-			println("TS", now, "| FPS", frames, "| HeapInuse", ms.HeapInuse)
-			traceTime = now + 1000
-			frames = 0
+		if y+dy < 0 || y+dy >= h {
+			dy = -dy
 		}
+		x += dx
+		y += dy
 	}
-
 }

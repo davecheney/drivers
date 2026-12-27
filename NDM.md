@@ -1,6 +1,6 @@
 # New driver model: GPIO, SPI, I2C, REPL and DWC2 USB host
 
-Status: draft 18, 2026-12-27. This is the design for the `ndm` branch.
+Status: draft 19, 2026-12-27. This is the design for the `ndm` branch.
 
 | Package | State |
 |---|---|
@@ -10,6 +10,7 @@ Status: draft 18, 2026-12-27. This is the design for the `ndm` branch.
 | `spi` | RP2040 controller and `Do` |
 | `st7735`, `st7789` | Use `spi.Conn` and `gpio.Output` |
 | `tmp102` | Uses `i2c.Conn` |
+| `ssd1306` | Uses `i2c.Conn` or `spi.Conn` |
 | `usbhost` | Not started |
 
 ## Goal
@@ -388,7 +389,36 @@ There are two buses:
 
 `tmp102.Device` has no `Start`, because the sensor measures from power-on. The example uses 13368 bytes of flash at `-opt=z`, against 10876 with the upstream driver and `machine.I2C`. Most of the difference is the timeout, the error texts and type data.
 
-Not solved:
+### SSD1306
+
+This display controller connects to I2C or SPI. `Device` has one `Conn` field, and its type selects the bus.
+
+```go
+var Display = &ssd1306.Device{
+	Conn: &ssd1306.I2C{Bus: I2C0, Address: ssd1306.Address_128_32},
+}
+
+var Display = &ssd1306.Device{
+	Conn: &ssd1306.SPI{
+		Conn: spi.Conn{Bus: SPI0, CS: CS, Frequency: 10_000_000},
+		DC:   DC,
+	},
+	Width: 72, Height: 40, ColumnOffset: 28,
+}
+```
+
+- **`ssd1306.Conn` has one method,** which sends commands and then data. I2C uses a control byte to separate them, and SPI uses the DC pin.
+- **The DC pin is part of `ssd1306.SPI`,** because I2C does not have it.
+- **A program contains only the bus that it uses.**
+- **The driver has a frame buffer, and `Display` sends it.** `Start` allocates the buffer. Drawing does not allocate memory.
+- **`Start` clears the display before it turns on the panel,** because the memory has random contents after power-on.
+- **The setup commands are the same as in the upstream driver.** For a size without a table entry, the driver also sends the reset values of the COM pins and the contrast.
+- **`Rotation90` and `Rotation270` return an error.** The upstream driver uses `Rotation0` for them.
+- **`Display` always sets the window.** The upstream driver does not do this for a 128x64 SPI display, because of a note about corruption after 128 frames. This needs a check on hardware.
+
+`st7735` and `st7789` have no frame buffer, so their `Display` does nothing. The `lcd` command calls it after each change, and operates all three drivers.
+
+### Not solved
 
 - **A device that holds SDA low,** for example after a reset during a read. The bus returns an error. Clock pulses can release the device.
 - **Controller mode only.** The RP2040 cannot be a target on the bus.
@@ -488,7 +518,7 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 | `spi` | `Bus`, `Conn`, `Tx`, and one file for each controller | RP2040 first |
 | `repl` | `REPL`, `Command`, and one function for each class of device | all |
 | `i2c` | `Bus`, `Conn`, the bus in software, and one file for each controller | RP2040 first |
-| `st7735` | The existing driver, changed to use `spi.Conn` | all |
+| `st7735`, `st7789`, `tmp102`, `ssd1306` | The existing drivers, changed to use a `Conn` | all |
 | `usbhost` | Interfaces, `Host`, class drivers, fake controller | all |
 | `usbhost/dwc2` | The controller driver | BCM2835, BCM2836, BCM2837 |
 | `examples/gpio` | Blink | `pico` |
@@ -506,7 +536,7 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 3. `spi` with the RP2040 controller, a fake bus for unit tests, and a REPL command that sends bytes in one transaction.
 4. `st7735` and `st7789`, changed to use `spi.Conn` and `gpio.Output`. These are written and need the hardware checks.
 5. `i2c` with the RP2040 controller and a bus in software, `tmp102`, and a REPL command. These are written and the controller needs the hardware checks.
-6. `ssd1306`, which connects to I2C or SPI.
+6. `ssd1306`, which connects to I2C or SPI. This is written and needs the hardware checks.
 7. USB host, in these steps:
 
 | Step | Work | Result |
@@ -560,6 +590,23 @@ If the colors or the edges are not correct, the panel needs other settings. `st7
 ### ST7789
 
 `examples/st7789` uses the same pins and the same checks as `examples/st7735`, for a 240x240 panel. For a module without a CS pin, remove `CS` and set `Mode` to `spi.Mode3`.
+
+### SSD1306
+
+| Target | Connect |
+|---|---|
+| `pico` | A 128x64 I2C module on GP4 (SDA) and GP5 (SCL), address 0x3C |
+| `thumby` | Nothing, the display is on the board |
+
+| Check | Expected result |
+|---|---|
+| Start | No random pixels before the first frame |
+| `examples/ssd1306` | A ball draws a line that touches all four edges. The picture does not move or change after some minutes |
+| `lcd 0 fill ffffff` | All pixels are on, and the ball removes them |
+| `lcd 0 rotate 2` | The picture turns 180 degrees and touches the same edges |
+| Remove the I2C display and connect it again | An error each second, and then the picture starts again |
+
+A 128x64 SPI module on a `pico` needs one more check, because of the note in the upstream driver. The picture must be correct after 128 frames.
 
 ## Related work
 

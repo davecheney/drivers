@@ -13,6 +13,7 @@ type Screen interface {
 	FillRectangle(x, y, width, height int16, c color.RGBA) error
 	SetRotation(rotation drivers.Rotation) error
 	Command(code uint8, data []byte) error
+	Display() error // shows the changes, if the driver has a frame buffer
 }
 
 // Display returns the lcd command, which draws on a display and sends commands to its controller.
@@ -34,7 +35,7 @@ func Display(displays ...Screen) Command {
 					return err
 				}
 				w, h := d.Size()
-				return d.FillRectangle(0, 0, w, h, c)
+				return show(d, d.FillRectangle(0, 0, w, h, c))
 			case verb == "rect" && len(args) == 5:
 				var v [4]int16
 				for i := range v {
@@ -48,13 +49,13 @@ func Display(displays ...Screen) Command {
 				if err != nil {
 					return err
 				}
-				return d.FillRectangle(v[0], v[1], v[2], v[3], c)
+				return show(d, d.FillRectangle(v[0], v[1], v[2], v[3], c))
 			case verb == "rotate" && len(args) == 1:
 				n, err := parseUint(args[0], 10, 3)
 				if err != nil {
 					return ErrUsage
 				}
-				return d.SetRotation(drivers.Rotation(n))
+				return show(d, d.SetRotation(drivers.Rotation(n)))
 			case verb == "cmd":
 				data, err := parseBytes(args)
 				if err != nil {
@@ -65,6 +66,13 @@ func Display(displays ...Screen) Command {
 				return ErrUsage
 			}
 		})
+}
+
+func show(d Screen, err error) error {
+	if err != nil {
+		return err
+	}
+	return d.Display()
 }
 
 func parseColor(s string) (color.RGBA, error) {
