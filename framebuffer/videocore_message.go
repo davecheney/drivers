@@ -12,8 +12,6 @@ const (
 	tagAllocate        = 0x00040001
 	tagGetPitch        = 0x00040008
 
-	orderRGB = 1 // red is in the high bits
-
 	busAddressMask = 0x3fffffff // removes the bus alias, BCM2835 ARM Peripherals 1.2.3
 )
 
@@ -26,12 +24,22 @@ var (
 // replaces the values with its reply.
 type openMessage [30]uint32
 
+// pixelOrder returns the order with red in the high bits. The firmware uses the order
+// of the bytes for 32 bits, so this is BGR. A Pi 3B shows the correct colours.
+func pixelOrder(depth uint32) uint32 {
+	const bgr, rgb = 0, 1
+	if depth == 32 {
+		return bgr
+	}
+	return rgb
+}
+
 func newOpenMessage(width, height, depth uint32) openMessage {
 	return openMessage{0, 0,
 		tagSetPhysicalSize, 8, 0, width, height,
 		tagSetVirtualSize, 8, 0, width, height,
 		tagSetDepth, 4, 0, depth,
-		tagSetPixelOrder, 4, 0, orderRGB,
+		tagSetPixelOrder, 4, 0, pixelOrder(depth),
 		tagAllocate, 8, 0, 4096, 0, // aligned to a page
 		tagGetPitch, 4, 0, 0,
 		0,
@@ -53,7 +61,7 @@ func (m *openMessage) layout(depth uint32) (layout, error) {
 		pitch:   m[28],
 	}
 	pixel := depth / 8
-	if m[15] != depth || m[19] != orderRGB || l.address == 0 || l.width == 0 || l.height == 0 ||
+	if m[15] != depth || m[19] != pixelOrder(depth) || l.address == 0 || l.width == 0 || l.height == 0 ||
 		l.pitch%pixel != 0 || uint64(l.width)*uint64(pixel) > uint64(l.pitch) ||
 		uint64(l.pitch)*uint64(l.height) > uint64(l.size) {
 		return layout{}, errRefused

@@ -46,3 +46,11 @@ func TestOpenMessage(t *testing.T) {
 		}
 	}
 }
+
+func TestPixelOrder(t *testing.T) {
+	for depth, want := range map[uint32]uint32{16: 1, 32: 0} {
+		if got := newOpenMessage(6, 4, depth)[19]; got != want {
+			t.Errorf("%d bits: order %d, want %d", depth, got, want)
+		}
+	}
+}

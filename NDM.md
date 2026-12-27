@@ -678,7 +678,7 @@ A driver only opens the buffer.
 | `uint32` | `0x00rrggbb` |
 | `uint16` | `rrrrrggg_gggbbbbb` |
 
-**The driver requests order 1, RGB.** `bcmfb` and U-Boot do too, and both operate on boards. QEMU does not agree for 32 bits, and exchanges red and blue.
+**The driver requests order 0, BGR, for 32 bits, and order 1, RGB, for 16 bits.** For 32 bits, the firmware uses the order of the bytes in memory. The Pi 3B and QEMU agree.
 
 `tiny64` uses the byte order of an SPI panel. It must swap the bytes, or draw in the new format.
 
@@ -693,8 +693,7 @@ A driver only opens the buffer.
 
 1. **How is the memory mapped?** U-Boot maps its own framebuffer with a cache. A buffer at a different address can have no cache, and is then slow. This is the first check on a board.
 2. **Does the firmware scale a small buffer to the full screen?** If it does, `tiny64` can request 320x240 and needs no scaling code.
-3. **Is red red on a board?** See the pixel order above.
-4. **What does the REPL use?** The buffer exists only after the program opens it. An SD card has the same problem.
+3. **What does the REPL use?** The buffer exists only after the program opens it. An SD card has the same problem.
 
 ### Tests
 
@@ -886,6 +885,7 @@ To load the program on the serial line in place of the SD card, build with `-no-
 | Date | Board | Example | `ndm` commit | Result |
 |---|---|---|---|---|
 | 2026-12-27 | 3B | `framebuffer/mandelbrot`, one core and four cores | `64cf15b` | Pass, 656x512. No noise with `Flush`. Without it, the screen shows vertical lines of old pixels. The memory has a cache, and is as fast as other RAM |
+| 2026-12-27 | 3B | Red and blue areas, `uint32` and `uint16` | with the correct pixel order | Pass. Before, `uint32` exchanged red and blue |
 
 ### Pico examples
 
@@ -914,7 +914,7 @@ The bus in software and `tmp102` ran on QEMU's `mps2-an385` machine with a simul
 
 | Check | Expected result |
 |---|---|
-| Colours | The bars are red, green and blue, from left to right. QEMU shows blue, green and red |
+| Colours | The bars are red, green and blue, from left to right |
 | Edges | A white line on all four edges |
 | Noise | No lines or dots of a different colour. They show that `Flush` is not correct |
 | Speed | The picture appears immediately. If it appears slowly, the memory has no cache |
