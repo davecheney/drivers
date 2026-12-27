@@ -1,6 +1,6 @@
 # New driver model: GPIO, SPI, I2C, REPL and DWC2 USB host
 
-Status: draft 25, 2026-12-27. This is the design for the `ndm` branch.
+Status: draft 26, 2026-12-27. This is the design for the `ndm` branch.
 
 | Package | State |
 |---|---|
@@ -805,7 +805,68 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 
 ## Hardware checks
 
-The host tests use fakes. These checks need a `pico`.
+The host tests use fakes. Each check below builds one example, runs it on a board, and compares the result. Ask the operator to connect the parts, and ask them what the display shows. Write each result in the [results table](#results).
+
+### Setup
+
+```sh
+git clone -b ndm https://github.com/davecheney/drivers ndm
+cd ndm
+```
+
+Use TinyGo from the `dev` branch. TinyGo 0.45.0 does not have the Raspberry Pi targets. If `tinygo targets` does not list `raspberrypi-4b`, it is too old. Run all commands in the root of this repository.
+
+### How to run a program on a `pico`
+
+```sh
+tinygo flash -target=pico -monitor ./examples/gpio
+```
+
+For the first program, hold BOOTSEL while you connect the USB cable. `-monitor` opens the serial terminal. Type the REPL commands there.
+
+| Example | Command |
+|---|---|
+| `gpio`, `repl`, `spi`, `i2c`, `tmp102`, `st7735`, `st7789`, `ssd1306`, `amg88xx` | `tinygo flash -target=pico -monitor ./examples/<name>` |
+| `ssd1306` on a Thumby | `tinygo flash -target=thumby -monitor ./examples/ssd1306` |
+| `st7789/waveshare-1in3-lcd-hat` | `tinygo flash -target=waveshare-rp2040-pizero ./examples/st7789/waveshare-1in3-lcd-hat` |
+| `repl` in QEMU, no board | `tinygo run -target=cortex-m-qemu ./examples/repl` |
+
+If the USB serial port does not appear, build with `-serial=uart` and use GP0 (TX) and GP1 (RX).
+
+### How to run a program on a Raspberry Pi
+
+The programs start from a 32-bit U-Boot, on the boot partition of the SD card. The console is a 3.3 V serial adapter at 115200 baud, on GPIO14 (TX, pin 8), GPIO15 (RX, pin 10) and ground (pin 6).
+
+| Board | TinyGo target | U-Boot configuration | `config.txt`, after `kernel=u-boot.bin` |
+|---|---|---|---|
+| Zero W | `raspberrypi-zero-w` | `rpi_0_w_defconfig` | `enable_uart=1` |
+| 1B | `raspberrypi-1b` | `rpi_defconfig` | `enable_uart=1` |
+| 2B | `raspberrypi-2b` | `rpi_2_defconfig` | `enable_uart=1` |
+| 3B | `raspberrypi-3b` | `rpi_3_32b_defconfig` | `enable_uart=1`, `core_freq=250`, `arm_64bit=0` |
+| 4B | `raspberrypi-4b` | `rpi_4_32b_defconfig` | `enable_uart=1`, `arm_64bit=0` |
+
+| Example | Boards | Command, for a 3B |
+|---|---|---|
+| `framebuffer` | all | `tinygo build -target=raspberrypi-3b -o fb.elf ./examples/framebuffer` |
+| `framebuffer/mandelbrot`, one core | all | `tinygo build -target=raspberrypi-3b -opt=2 -o mandel.elf ./examples/framebuffer/mandelbrot` |
+| `framebuffer/mandelbrot`, four cores | 2B, 3B, 4B | `tinygo build -target=raspberrypi-3b -scheduler=cores -gc=leaking -opt=2 -o mandel4.elf ./examples/framebuffer/mandelbrot` |
+| `usbhost` | Zero W, 1B, 2B, 3B | `tinygo build -target=raspberrypi-3b -o usb.elf ./examples/usbhost` |
+
+Copy the ELF file to the boot partition. Then stop the automatic boot and start the program from the U-Boot prompt:
+
+```
+fatload mmc 0 ${loadaddr} usb.elf
+bootelf ${loadaddr}
+```
+
+To load the program on the serial line in place of the SD card, build with `-no-debug`, type `loady ${loadaddr}`, and send the file with YMODEM. The examples do not return to U-Boot. Reset the board before the next program.
+
+### Results
+
+| Date | Board | Example | `ndm` commit | Result |
+|---|---|---|---|---|
+
+### Pico examples
 
 | Example | Connect | Expected result |
 |---|---|---|
@@ -817,6 +878,7 @@ The host tests use fakes. These checks need a `pico`.
 | `examples/i2c` | the same device on GP6 (SDA) and GP7 (SCL) | `i2c 1 scan` prints its address |
 | `examples/i2c` | nothing | Both scans print an empty line |
 | `examples/tmp102` | TMP102 on GP4 (SDA) and GP5 (SCL) | A temperature each second. Without the sensor, an error each second |
+| `examples/amg88xx` | AMG88xx on GP4 (SDA) and GP5 (SCL), and the [ST7735](#st7735) panel | A heat picture of 8x8 squares. A hand in front of the sensor changes it |
 
 - **CS must be high from startup until the first command,** and must not go high before the last clock edge.
 - **`Write` with more than 8 bytes needs a check on hardware.** The receive FIFO overflows by design, and QEMU does not model that. `examples/st7735` does this.
@@ -825,11 +887,9 @@ The other PL022 transfer code ran on QEMU's `lm3s6965evb` machine in loopback mo
 
 The bus in software and `tmp102` ran on QEMU's `mps2-an385` machine with a simulated TMP105, and passed. QEMU has no model of the RP2040 I2C controller. A read of more than 16 bytes, for example `i2c 0 read 48 0 40`, checks its FIFO limit.
 
-If the USB serial port does not appear, build with `-serial=uart` and use GP0 (TX) and GP1 (RX).
-
 ### Framebuffer
 
-`examples/framebuffer` starts from U-Boot, with `bootelf`. It needs a screen on the HDMI connector.
+`examples/framebuffer` needs a screen on the HDMI connector. Connect it before the board starts.
 
 | Check | Expected result |
 |---|---|
@@ -838,7 +898,7 @@ If the USB serial port does not appear, build with `-serial=uart` and use GP0 (T
 | Noise | No lines or dots of a different colour. They show that `Flush` is not correct |
 | Speed | The picture appears immediately. If it appears slowly, the memory has no cache |
 | `examples/framebuffer/mandelbrot` | A picture that zooms, without horizontal lines of noise |
-| 320x240, in place of 640x480 | Record whether the picture fills the screen |
+| Change 640, 480 to 320, 240 in `examples/framebuffer/main.go` | Record whether the picture fills the screen |
 
 ### ST7735
 
@@ -862,6 +922,8 @@ If the colors or the edges are not correct, the panel needs other settings. `st7
 
 `examples/st7789` uses the same pins and the same checks as `examples/st7735`, for a 240x240 panel. For a module without a CS pin, remove `CS` and set `Mode` to `spi.Mode3`.
 
+`examples/st7789/waveshare-1in3-lcd-hat` needs a Waveshare RP2040-PiZero with the 1.3 inch LCD HAT. The joystick moves a dot, and each key fills its box while it is pressed.
+
 ### SSD1306
 
 | Target | Connect |
@@ -881,7 +943,7 @@ A 128x64 SPI module on a `pico` needs one more check, because of the note in the
 
 ### USB host
 
-`examples/usbhost` starts from U-Boot, with `bootelf`.
+`examples/usbhost` prints `connect a device` when it is ready. The devices need USB, not Bluetooth.
 
 | Board | Connect | Expected result |
 |---|---|---|
@@ -895,6 +957,25 @@ A 128x64 SPI module on a `pico` needs one more check, because of the note in the
 | 1B, 2B, 3B | Remove the keyboard while a key is pressed | The key is released, and the other devices continue to work |
 
 **The disk test is also the check of the cache maintenance.** If the bytes are different after each start, it is not correct.
+
+### PICO-8
+
+`p8pi` uses `framebuffer` and `usbhost` together. It is in the [pico8](https://github.com/davecheney/pico8) repository, on the `rpi-framebuffer` branch, and it is for the 3B.
+
+```sh
+git clone -b rpi-framebuffer https://github.com/davecheney/pico8
+cd pico8/cmd/p8pi
+tinygo build -target=raspberrypi-3b -opt=2 -tags=localcart -o p8pi.elf .
+```
+
+Without `-tags=localcart`, it runs a small demo in place of Celeste. `go.mod` selects a commit of `ndm`. To test a local change, set its `replace` line to the path of this repository.
+
+| Check | Expected result |
+|---|---|
+| Console | `screen`, with the size and the scale |
+| Picture | Celeste in the middle of the screen. The ice in the first room is blue. If it is orange, red and blue are exchanged |
+| Keyboard | Z or C jumps, X or V dashes, and the arrow keys move |
+| Speed | A `tick` line every 10 seconds. `late` remains 0 |
 
 ## Related work
 
