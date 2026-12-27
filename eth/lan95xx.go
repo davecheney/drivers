@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"tinygo.org/x/drivers/usbhost"
+	"tinygo.org/x/drivers/usbhcd"
 )
 
 // MaxFrame is the length of the longest frame.
@@ -27,9 +27,9 @@ type LAN95xx struct {
 	// MAC returns the address of the device, which has none after a reset.
 	MAC func() ([6]byte, error)
 
-	device     *usbhost.Device // nil without a device
-	host       *usbhost.Host
-	in, out    *usbhost.Endpoint
+	device     *usbhcd.Device // nil without a device
+	host       *usbhcd.Host
+	in, out    *usbhcd.Endpoint
 	link       bool
 	check      time.Time // of the link
 	macControl uint32
@@ -115,14 +115,14 @@ const (
 	abilityOver10Mb = ability100Half | ability100Full
 )
 
-// Match implements usbhost.Driver.
-func (d *LAN95xx) Match(i *usbhost.Interface) bool {
+// Match implements usbhcd.Driver.
+func (d *LAN95xx) Match(i *usbhcd.Interface) bool {
 	return i.Device.Vendor == 0x0424 && i.Device.Product == 0xec00
 }
 
-// Attach implements usbhost.Driver. It does not wait for a link.
-func (d *LAN95xx) Attach(h *usbhost.Host, i *usbhost.Interface) error {
-	d.in, d.out = i.Endpoint(usbhost.Bulk, true), i.Endpoint(usbhost.Bulk, false)
+// Attach implements usbhcd.Driver. It does not wait for a link.
+func (d *LAN95xx) Attach(h *usbhcd.Host, i *usbhcd.Interface) error {
+	d.in, d.out = i.Endpoint(usbhcd.Bulk, true), i.Endpoint(usbhcd.Bulk, false)
 	if d.in == nil || d.out == nil {
 		return errEndpoint
 	}
@@ -134,14 +134,14 @@ func (d *LAN95xx) Attach(h *usbhost.Host, i *usbhost.Interface) error {
 	return nil
 }
 
-// Detach implements usbhost.Driver.
+// Detach implements usbhcd.Driver.
 func (d *LAN95xx) Detach() {
 	d.device, d.link, d.received = nil, false, nil
 	d.check = time.Time{}
 }
 
-// Poll implements usbhost.Driver. It checks the link one time each second.
-func (d *LAN95xx) Poll(h *usbhost.Host) {
+// Poll implements usbhcd.Driver. It checks the link one time each second.
+func (d *LAN95xx) Poll(h *usbhcd.Host) {
 	if now := time.Now(); !now.Before(d.check) {
 		d.check = now.Add(linkInterval)
 		if err := d.checkLink(); err != nil {
@@ -212,9 +212,9 @@ func (d *LAN95xx) Receive(frame []byte) (int, error) {
 	return copy(frame, b), nil
 }
 
-func (d *LAN95xx) transfer(ep *usbhost.Endpoint, data []byte) (int, error) {
+func (d *LAN95xx) transfer(ep *usbhcd.Endpoint, data []byte) (int, error) {
 	n, err := d.host.Controller.Transfer(ep, data)
-	if err == usbhost.ErrStall {
+	if err == usbhcd.ErrStall {
 		d.host.ClearHalt(ep)
 	}
 	return n, err
@@ -344,7 +344,7 @@ func (d *LAN95xx) wait(register uint16, bit uint32) error {
 }
 
 func (d *LAN95xx) read(register uint16) (uint32, error) {
-	n, err := d.host.Controller.Control(d.device, usbhost.Setup{RequestType: 0xc0, Request: 0xa1, Index: register}, d.value[:])
+	n, err := d.host.Controller.Control(d.device, usbhcd.Setup{RequestType: 0xc0, Request: 0xa1, Index: register}, d.value[:])
 	if err == nil && n != len(d.value) {
 		err = errHeader
 	}
@@ -353,6 +353,6 @@ func (d *LAN95xx) read(register uint16) (uint32, error) {
 
 func (d *LAN95xx) write(register uint16, value uint32) error {
 	binary.LittleEndian.PutUint32(d.value[:], value)
-	_, err := d.host.Controller.Control(d.device, usbhost.Setup{RequestType: 0x40, Request: 0xa0, Index: register}, d.value[:])
+	_, err := d.host.Controller.Control(d.device, usbhcd.Setup{RequestType: 0x40, Request: 0xa0, Index: register}, d.value[:])
 	return err
 }

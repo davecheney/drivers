@@ -11,7 +11,7 @@ import (
 	"tinygo.org/x/drivers/i2c"
 	"tinygo.org/x/drivers/internal/usbtest"
 	"tinygo.org/x/drivers/spi"
-	"tinygo.org/x/drivers/usbhost"
+	"tinygo.org/x/drivers/usbhcd"
 )
 
 type fakePort struct {
@@ -255,11 +255,11 @@ func TestI2C(t *testing.T) {
 
 func TestUSB(t *testing.T) {
 	b := usbtest.NewBus(t)
-	hub := usbtest.NewHub(usbhost.High, 2)
-	b.PlugHub(hub, 2, &usbtest.Device{Speed: usbhost.Low, Vendor: 0x46d, Product: 0xc31c, NumInterfaces: 2,
+	hub := usbtest.NewHub(usbhcd.High, 2)
+	b.PlugHub(hub, 2, &usbtest.Device{Speed: usbhcd.Low, Vendor: 0x46d, Product: 0xc31c, NumInterfaces: 2,
 		Interfaces: []byte{9, 4, 0, 0, 0, 3, 1, 1, 0, 9, 4, 1, 0, 0, 255, 0, 0, 0}})
 	b.Plug(hub)
-	h := &usbhost.Host{Controller: b}
+	h := &usbhcd.Host{Controller: b}
 	h.Start()
 	if err := h.Poll(); err != nil {
 		t.Fatal(err)

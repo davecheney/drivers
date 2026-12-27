@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"tinygo.org/x/drivers/internal/ascii"
-	"tinygo.org/x/drivers/usbhost"
+	"tinygo.org/x/drivers/usbhcd"
 )
 
 var (
@@ -54,9 +54,9 @@ const (
 
 // Disk is a driver for one disk. It uses logical unit 0.
 type Disk struct {
-	host      *usbhost.Host
-	i         *usbhost.Interface // nil without a disk
-	in, out   *usbhost.Endpoint
+	host      *usbhcd.Host
+	i         *usbhcd.Interface // nil without a disk
+	in, out   *usbhcd.Endpoint
 	blocks    uint32
 	blockSize uint32
 
@@ -102,14 +102,14 @@ func (d *Disk) transfer(code byte, p []byte, block uint32) error {
 	return nil
 }
 
-// Match implements usbhost.Driver.
-func (d *Disk) Match(i *usbhost.Interface) bool {
+// Match implements usbhcd.Driver.
+func (d *Disk) Match(i *usbhcd.Interface) bool {
 	return i.Class == 0x08 && i.SubClass == 0x06 && i.Protocol == 0x50
 }
 
-// Attach implements usbhost.Driver. It waits up to 5 seconds until the disk is ready.
-func (d *Disk) Attach(h *usbhost.Host, i *usbhost.Interface) error {
-	in, out := i.Endpoint(usbhost.Bulk, true), i.Endpoint(usbhost.Bulk, false)
+// Attach implements usbhcd.Driver. It waits up to 5 seconds until the disk is ready.
+func (d *Disk) Attach(h *usbhcd.Host, i *usbhcd.Interface) error {
+	in, out := i.Endpoint(usbhcd.Bulk, true), i.Endpoint(usbhcd.Bulk, false)
 	if in == nil || out == nil {
 		return errEndpoint
 	}
@@ -121,14 +121,14 @@ func (d *Disk) Attach(h *usbhost.Host, i *usbhost.Interface) error {
 	return nil
 }
 
-// Detach implements usbhost.Driver.
+// Detach implements usbhcd.Driver.
 func (d *Disk) Detach() {
 	d.host, d.i, d.in, d.out = nil, nil, nil, nil
 	d.blocks, d.blockSize = 0, 0
 }
 
-// Poll implements usbhost.Driver.
-func (d *Disk) Poll(h *usbhost.Host) {}
+// Poll implements usbhcd.Driver.
+func (d *Disk) Poll(h *usbhcd.Host) {}
 
 func (d *Disk) prepare() error {
 	for start := time.Now(); ; time.Sleep(100 * time.Millisecond) {
@@ -196,7 +196,7 @@ func (d *Disk) transport(cdb, data []byte, in bool) (failed bool, err error) {
 			ep = d.in
 		}
 		n, err = c.Transfer(ep, data)
-		if err == usbhost.ErrStall {
+		if err == usbhcd.ErrStall {
 			err = d.host.ClearHalt(ep) // the status has the reason
 		}
 		if err != nil {
@@ -206,7 +206,7 @@ func (d *Disk) transport(cdb, data []byte, in bool) (failed bool, err error) {
 	}
 
 	m, err := c.Transfer(d.in, d.status[:])
-	if err == usbhost.ErrStall {
+	if err == usbhcd.ErrStall {
 		if err = d.host.ClearHalt(d.in); err == nil {
 			m, err = c.Transfer(d.in, d.status[:])
 		}
@@ -231,7 +231,7 @@ func (d *Disk) transport(cdb, data []byte, in bool) (failed bool, err error) {
 // recover prepares the disk for the next command after an error, Bulk-Only Transport 5.3.4.
 func (d *Disk) recover() {
 	const reset = 0xFF
-	d.host.Controller.Control(d.i.Device, usbhost.Setup{RequestType: 0x21, Request: reset, Index: uint16(d.i.Number)}, nil)
+	d.host.Controller.Control(d.i.Device, usbhcd.Setup{RequestType: 0x21, Request: reset, Index: uint16(d.i.Number)}, nil)
 	d.host.ClearHalt(d.in)
 	d.host.ClearHalt(d.out)
 }

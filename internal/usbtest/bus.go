@@ -4,21 +4,21 @@ package usbtest
 import (
 	"testing"
 
-	"tinygo.org/x/drivers/usbhost"
+	"tinygo.org/x/drivers/usbhcd"
 )
 
 // Device is a simulated device.
 type Device struct {
-	Speed           usbhost.Speed
+	Speed           usbhcd.Speed
 	Vendor, Product uint16
 	Interfaces      []byte // the interface and endpoint descriptors
 	NumInterfaces   uint8
 
 	// Control receives the requests that are not in chapter 9, or is nil.
-	Control func(s usbhost.Setup, data []byte) (int, error)
+	Control func(s usbhcd.Setup, data []byte) (int, error)
 
 	// Transfer receives bulk and interrupt transfers, or is nil.
-	Transfer func(ep *usbhost.Endpoint, data []byte) (int, error)
+	Transfer func(ep *usbhcd.Endpoint, data []byte) (int, error)
 
 	FailResets int // number of resets after which the device does not respond
 
@@ -34,7 +34,7 @@ type port struct {
 	changes uint16
 }
 
-// Bus is a simulated controller. It implements usbhost.Controller.
+// Bus is a simulated controller. It implements usbhcd.Controller.
 type Bus struct {
 	Resets int
 	t      *testing.T
@@ -78,14 +78,14 @@ func (p *port) reset() bool {
 }
 
 // NewHub returns a hub.
-func NewHub(speed usbhost.Speed, ports int) *Device {
+func NewHub(speed usbhcd.Speed, ports int) *Device {
 	d := &Device{
 		Speed: speed, Vendor: 0x1234, Product: 1, NumInterfaces: 1,
 		Interfaces: []byte{9, 4, 0, 0, 1, 9, 0, 0, 0, 7, 5, 0x81, 3, 1, 0, 1},
 		ports:      make([]port, ports),
 	}
 	d.Control = d.hubControl
-	d.Transfer = func(ep *usbhost.Endpoint, data []byte) (int, error) {
+	d.Transfer = func(ep *usbhcd.Endpoint, data []byte) (int, error) {
 		changed := byte(0)
 		for i := range d.ports {
 			if p := &d.ports[i]; p.powered && p.changes != 0 {
@@ -93,7 +93,7 @@ func NewHub(speed usbhost.Speed, ports int) *Device {
 			}
 		}
 		if changed == 0 {
-			return 0, usbhost.ErrNAK
+			return 0, usbhcd.ErrNAK
 		}
 		data[0] = changed
 		return 1, nil
@@ -101,12 +101,12 @@ func NewHub(speed usbhost.Speed, ports int) *Device {
 	return d
 }
 
-func (d *Device) hubControl(s usbhost.Setup, data []byte) (int, error) {
+func (d *Device) hubControl(s usbhcd.Setup, data []byte) (int, error) {
 	if s.RequestType == 0xA0 && s.Request == 6 {
 		return copy(data, []byte{9, 0x29, byte(len(d.ports)), 0, 0, 5, 0, 0, 0xff}), nil
 	}
 	if s.Index < 1 || int(s.Index) > len(d.ports) {
-		return 0, usbhost.ErrStall
+		return 0, usbhcd.ErrStall
 	}
 	p := &d.ports[s.Index-1]
 	switch {
@@ -117,9 +117,9 @@ func (d *Device) hubControl(s usbhost.Setup, data []byte) (int, error) {
 			if p.device != nil {
 				status |= 1
 				switch p.device.Speed {
-				case usbhost.Low:
+				case usbhcd.Low:
 					status |= 1 << 9
-				case usbhost.High:
+				case usbhcd.High:
 					status |= 1 << 10
 				}
 			}
@@ -146,30 +146,30 @@ func (d *Device) hubControl(s usbhost.Setup, data []byte) (int, error) {
 		p.changes &^= 1 << (s.Value - 16)
 		return 0, nil
 	}
-	return 0, usbhost.ErrStall
+	return 0, usbhcd.ErrStall
 }
 
-// Start implements usbhost.Controller.
+// Start implements usbhcd.Controller.
 func (b *Bus) Start() error { return nil }
 
-// Port implements usbhost.Controller.
-func (b *Bus) Port() usbhost.PortStatus {
+// Port implements usbhcd.Controller.
+func (b *Bus) Port() usbhcd.PortStatus {
 	if b.root.device == nil {
-		return usbhost.PortStatus{}
+		return usbhcd.PortStatus{}
 	}
-	return usbhost.PortStatus{Connected: true, Enabled: b.root.enabled, Speed: b.root.device.Speed}
+	return usbhcd.PortStatus{Connected: true, Enabled: b.root.enabled, Speed: b.root.device.Speed}
 }
 
-// ResetPort implements usbhost.Controller.
+// ResetPort implements usbhcd.Controller.
 func (b *Bus) ResetPort() error {
 	b.Resets++
 	if !b.root.reset() {
-		return usbhost.ErrTimeout
+		return usbhcd.ErrTimeout
 	}
 	return nil
 }
 
-func (b *Bus) find(d *usbhost.Device) *Device {
+func (b *Bus) find(d *usbhcd.Device) *Device {
 	var match []*Device
 	var walk func(p *port)
 	walk = func(p *port) {
@@ -196,11 +196,11 @@ func (b *Bus) find(d *usbhost.Device) *Device {
 	return match[0]
 }
 
-// Control implements usbhost.Controller.
-func (b *Bus) Control(d *usbhost.Device, s usbhost.Setup, data []byte) (int, error) {
+// Control implements usbhcd.Controller.
+func (b *Bus) Control(d *usbhcd.Device, s usbhcd.Setup, data []byte) (int, error) {
 	dev := b.find(d)
 	if dev == nil {
-		return 0, usbhost.ErrBus
+		return 0, usbhcd.ErrBus
 	}
 	switch {
 	case s.RequestType == 0x80 && s.Request == 6 && s.Value == 0x100:
@@ -223,20 +223,20 @@ func (b *Bus) Control(d *usbhost.Device, s usbhost.Setup, data []byte) (int, err
 		return 0, nil
 	}
 	if dev.configuration == 0 || dev.Control == nil {
-		return 0, usbhost.ErrStall
+		return 0, usbhcd.ErrStall
 	}
 	return dev.Control(s, data)
 }
 
-// Transfer implements usbhost.Controller.
-func (b *Bus) Transfer(ep *usbhost.Endpoint, data []byte) (int, error) {
+// Transfer implements usbhcd.Controller.
+func (b *Bus) Transfer(ep *usbhcd.Endpoint, data []byte) (int, error) {
 	dev := b.find(ep.Device)
 	if dev == nil {
-		return 0, usbhost.ErrBus
+		return 0, usbhcd.ErrBus
 	}
 	if dev.configuration == 0 || dev.Transfer == nil {
 		b.t.Errorf("incorrect transfer to device %d", ep.Device.Address)
-		return 0, usbhost.ErrStall
+		return 0, usbhcd.ErrStall
 	}
 	return dev.Transfer(ep, data)
 }

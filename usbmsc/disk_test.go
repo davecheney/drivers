@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"tinygo.org/x/drivers/internal/usbtest"
-	"tinygo.org/x/drivers/usbhost"
+	"tinygo.org/x/drivers/usbhcd"
 )
 
 // target simulates a disk that uses the Bulk-Only Transport.
@@ -30,7 +30,7 @@ type target struct {
 	reported [3]byte
 }
 
-func (d *target) control(s usbhost.Setup, data []byte) (int, error) {
+func (d *target) control(s usbhcd.Setup, data []byte) (int, error) {
 	switch {
 	case s.RequestType == 0x21 && s.Request == 0xFF:
 		d.resets++
@@ -40,12 +40,12 @@ func (d *target) control(s usbhost.Setup, data []byte) (int, error) {
 		d.halted[s.Index>>7] = false
 		return 0, nil
 	}
-	return 0, usbhost.ErrStall
+	return 0, usbhcd.ErrStall
 }
 
-func (d *target) transfer(ep *usbhost.Endpoint, data []byte) (int, error) {
+func (d *target) transfer(ep *usbhcd.Endpoint, data []byte) (int, error) {
 	if ep.In && d.halted[1] || !ep.In && d.halted[0] {
-		return 0, usbhost.ErrStall
+		return 0, usbhcd.ErrStall
 	}
 	switch {
 	case !ep.In && len(d.out) > 0:
@@ -70,7 +70,7 @@ func (d *target) transfer(ep *usbhost.Endpoint, data []byte) (int, error) {
 		}
 		return copy(data, append(status, 0, 0, 0, 0, d.failed)), nil
 	}
-	return 0, usbhost.ErrTimeout
+	return 0, usbhcd.ErrTimeout
 }
 
 func (d *target) command(b []byte) error {
@@ -134,16 +134,16 @@ func newTarget(t *testing.T, size, blocks int) *target {
 	return d
 }
 
-func attach(t *testing.T, d *target) (*usbtest.Bus, *usbhost.Host, *Disk, error) {
+func attach(t *testing.T, d *target) (*usbtest.Bus, *usbhcd.Host, *Disk, error) {
 	t.Helper()
 	b := usbtest.NewBus(t)
 	b.Plug(&usbtest.Device{
-		Speed: usbhost.High, NumInterfaces: 1,
+		Speed: usbhcd.High, NumInterfaces: 1,
 		Interfaces: []byte{9, 4, 0, 0, 2, 8, 6, 0x50, 0, 7, 5, 0x81, 2, 0, 2, 0, 7, 5, 2, 2, 0, 2, 0},
 		Control:    d.control, Transfer: d.transfer,
 	})
 	disk := &Disk{}
-	h := &usbhost.Host{Controller: b, Drivers: []usbhost.Driver{disk}}
+	h := &usbhcd.Host{Controller: b, Drivers: []usbhcd.Driver{disk}}
 	if err := h.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +218,7 @@ func TestErrors(t *testing.T) {
 		{"medium error", [][3]byte{{3, 0x11, 4}}, "", SenseError{3, 0x11, 4}, 0},
 		{"short data", nil, "short", errShort, 0},
 		{"incorrect tag", nil, "tag", errTransport, 1},
-		{"lost command", nil, "lost", usbhost.ErrTimeout, 1},
+		{"lost command", nil, "lost", usbhcd.ErrTimeout, 1},
 	} {
 		d.senses, d.fault, d.resets = test.senses, test.fault, 0
 		if err := disk.ReadBlocks(buf, 5); !errors.Is(err, test.err) {

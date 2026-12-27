@@ -4,7 +4,7 @@ package usbhid
 import (
 	"errors"
 
-	"tinygo.org/x/drivers/usbhost"
+	"tinygo.org/x/drivers/usbhcd"
 )
 
 var errEndpoint = errors.New("usbhid: device has no interrupt endpoint")
@@ -17,31 +17,31 @@ const (
 	protocolMouse    = 2
 )
 
-func match(i *usbhost.Interface, protocol uint8) bool {
+func match(i *usbhcd.Interface, protocol uint8) bool {
 	return i.Class == class && i.SubClass == subClass && i.Protocol == protocol
 }
 
-func attach(h *usbhost.Host, i *usbhost.Interface) (*usbhost.Endpoint, error) {
+func attach(h *usbhcd.Host, i *usbhcd.Interface) (*usbhcd.Endpoint, error) {
 	const setIdle, setProtocol = 0x0A, 0x0B
-	ep := i.Endpoint(usbhost.Interrupt, true)
+	ep := i.Endpoint(usbhcd.Interrupt, true)
 	if ep == nil {
 		return nil, errEndpoint
 	}
-	if _, err := h.Controller.Control(i.Device, usbhost.Setup{RequestType: 0x21, Request: setProtocol, Index: uint16(i.Number)}, nil); err != nil {
+	if _, err := h.Controller.Control(i.Device, usbhcd.Setup{RequestType: 0x21, Request: setProtocol, Index: uint16(i.Number)}, nil); err != nil {
 		return nil, err
 	}
 	// After this request, the device sends a report only after a change. It can refuse it.
-	_, err := h.Controller.Control(i.Device, usbhost.Setup{RequestType: 0x21, Request: setIdle, Index: uint16(i.Number)}, nil)
-	if err == usbhost.ErrStall {
+	_, err := h.Controller.Control(i.Device, usbhcd.Setup{RequestType: 0x21, Request: setIdle, Index: uint16(i.Number)}, nil)
+	if err == usbhcd.ErrStall {
 		err = nil
 	}
 	return ep, err
 }
 
 // read reads a report. It returns false if there is no report.
-func read(h *usbhost.Host, ep *usbhost.Endpoint, report []byte) (int, bool) {
+func read(h *usbhcd.Host, ep *usbhcd.Endpoint, report []byte) (int, bool) {
 	n, err := h.Interrupt(ep, report)
-	if err == usbhost.ErrStall {
+	if err == usbhcd.ErrStall {
 		h.ClearHalt(ep)
 	}
 	return n, err == nil
@@ -108,7 +108,7 @@ const (
 
 // Keyboard is a driver for one keyboard. It retains the last 16 events.
 type Keyboard struct {
-	ep     *usbhost.Endpoint
+	ep     *usbhcd.Endpoint
 	last   [8]byte
 	report [8]byte
 	events [16]Event
@@ -130,11 +130,11 @@ func (k *Keyboard) Read() (Event, bool) {
 // Connected returns whether the driver has a keyboard.
 func (k *Keyboard) Connected() bool { return k.ep != nil }
 
-// Match implements usbhost.Driver.
-func (k *Keyboard) Match(i *usbhost.Interface) bool { return match(i, protocolKeyboard) }
+// Match implements usbhcd.Driver.
+func (k *Keyboard) Match(i *usbhcd.Interface) bool { return match(i, protocolKeyboard) }
 
-// Attach implements usbhost.Driver.
-func (k *Keyboard) Attach(h *usbhost.Host, i *usbhost.Interface) (err error) {
+// Attach implements usbhcd.Driver.
+func (k *Keyboard) Attach(h *usbhcd.Host, i *usbhcd.Interface) (err error) {
 	k.ep, err = attach(h, i)
 	if err != nil {
 		k.ep = nil
@@ -142,14 +142,14 @@ func (k *Keyboard) Attach(h *usbhost.Host, i *usbhost.Interface) (err error) {
 	return err
 }
 
-// Detach implements usbhost.Driver. It releases all keys.
+// Detach implements usbhcd.Driver. It releases all keys.
 func (k *Keyboard) Detach() {
 	k.ep = nil
 	k.update([8]byte{})
 }
 
-// Poll implements usbhost.Driver.
-func (k *Keyboard) Poll(h *usbhost.Host) {
+// Poll implements usbhcd.Driver.
+func (k *Keyboard) Poll(h *usbhcd.Host) {
 	if n, ok := read(h, k.ep, k.report[:]); ok && n == len(k.report) && k.report[2] != 1 {
 		// The value 1 means that too many keys are pressed.
 		k.update(k.report)

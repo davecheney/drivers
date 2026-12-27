@@ -1,6 +1,6 @@
 //go:build am335x
 
-package usbhost
+package usbhcd
 
 import (
 	"errors"

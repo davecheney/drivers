@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"tinygo.org/x/drivers/internal/usbtest"
-	"tinygo.org/x/drivers/usbhost"
+	"tinygo.org/x/drivers/usbhcd"
 )
 
 var testMAC = [6]byte{0xb8, 0x27, 0xeb, 1, 2, 3}
@@ -31,7 +31,7 @@ type chip struct {
 	halted    bool
 }
 
-func (c *chip) control(s usbhost.Setup, data []byte) (int, error) {
+func (c *chip) control(s usbhcd.Setup, data []byte) (int, error) {
 	if s.RequestType == 0x02 && s.Request == 1 {
 		c.halted = false
 		return 0, nil
@@ -47,7 +47,7 @@ func (c *chip) control(s usbhost.Setup, data []byte) (int, error) {
 		binary.LittleEndian.PutUint32(data, c.read(s.Index))
 		return 4, nil
 	}
-	return 0, usbhost.ErrStall
+	return 0, usbhcd.ErrStall
 }
 
 func (c *chip) write(register uint16, value uint32) {
@@ -110,13 +110,13 @@ func (c *chip) read(register uint16) uint32 {
 	return c.registers[register]
 }
 
-func (c *chip) transfer(ep *usbhost.Endpoint, data []byte) (int, error) {
+func (c *chip) transfer(ep *usbhcd.Endpoint, data []byte) (int, error) {
 	if c.halted {
-		return 0, usbhost.ErrStall
+		return 0, usbhcd.ErrStall
 	}
 	if c.stall {
 		c.stall, c.halted = false, true
-		return 0, usbhost.ErrStall
+		return 0, usbhcd.ErrStall
 	}
 	control := c.registers[regMACControl]
 	if ep.In {
@@ -125,7 +125,7 @@ func (c *chip) transfer(ep *usbhost.Endpoint, data []byte) (int, error) {
 		}
 		if len(c.in) == 0 {
 			if c.registers[regConfig]&configEmptyIsNAK != 0 {
-				return 0, usbhost.ErrTimeout
+				return 0, usbhcd.ErrTimeout
 			}
 			return 0, nil
 		}
@@ -172,16 +172,16 @@ func newChip(t *testing.T) *chip {
 	return &chip{t: t, partner: 0x1e1, cable: true}
 }
 
-func start(t *testing.T, c *chip) (*LAN95xx, *usbhost.Host, *usbtest.Bus, error) {
+func start(t *testing.T, c *chip) (*LAN95xx, *usbhcd.Host, *usbtest.Bus, error) {
 	t.Helper()
 	bus := usbtest.NewBus(t)
 	d := &LAN95xx{MAC: func() ([6]byte, error) { return testMAC, nil }}
-	h := &usbhost.Host{Controller: bus, Drivers: []usbhost.Driver{d}}
+	h := &usbhcd.Host{Controller: bus, Drivers: []usbhcd.Driver{d}}
 	if err := h.Start(); err != nil {
 		t.Fatal(err)
 	}
 	bus.Plug(&usbtest.Device{
-		Speed: usbhost.High, Vendor: 0x0424, Product: 0xec00, NumInterfaces: 1,
+		Speed: usbhcd.High, Vendor: 0x0424, Product: 0xec00, NumInterfaces: 1,
 		Interfaces: []byte{9, 4, 0, 0, 3, 0xff, 0, 0xff, 0,
 			7, 5, 0x81, 2, 0, 2, 0, 7, 5, 0x02, 2, 0, 2, 0, 7, 5, 0x83, 3, 16, 0, 4},
 		Control: c.control, Transfer: c.transfer,
@@ -190,7 +190,7 @@ func start(t *testing.T, c *chip) (*LAN95xx, *usbhost.Host, *usbtest.Bus, error)
 }
 
 // check makes the driver check the link now.
-func check(d *LAN95xx, h *usbhost.Host) {
+func check(d *LAN95xx, h *usbhcd.Host) {
 	d.check = time.Time{}
 	h.Poll()
 }
@@ -236,12 +236,12 @@ func TestAttachErrors(t *testing.T) {
 	want := errors.New("no address")
 	bus := usbtest.NewBus(t)
 	d := &LAN95xx{MAC: func() ([6]byte, error) { return [6]byte{}, want }}
-	h := &usbhost.Host{Controller: bus}
-	if err := d.Attach(h, &usbhost.Interface{Device: &usbhost.Device{}, Endpoints: []usbhost.Endpoint{
-		{In: true, Type: usbhost.Bulk}, {Type: usbhost.Bulk}}}); err != want {
+	h := &usbhcd.Host{Controller: bus}
+	if err := d.Attach(h, &usbhcd.Interface{Device: &usbhcd.Device{}, Endpoints: []usbhcd.Endpoint{
+		{In: true, Type: usbhcd.Bulk}, {Type: usbhcd.Bulk}}}); err != want {
 		t.Errorf("error is %v, want %v", err, want)
 	}
-	if err := d.Attach(h, &usbhost.Interface{Device: &usbhost.Device{}}); err != errEndpoint {
+	if err := d.Attach(h, &usbhcd.Interface{Device: &usbhcd.Device{}}); err != errEndpoint {
 		t.Errorf("error is %v, want %v", err, errEndpoint)
 	}
 }
@@ -342,7 +342,7 @@ func TestSend(t *testing.T) {
 		}
 	}
 	c.stall = true
-	if err := d.Send(frame(60)); err != usbhost.ErrStall {
+	if err := d.Send(frame(60)); err != usbhcd.ErrStall {
 		t.Errorf("Send returns %v", err)
 	}
 	if err := d.Send(frame(60)); err != nil {
@@ -389,7 +389,7 @@ func TestReceive(t *testing.T) {
 	expect("too long", 0, errBuffer)
 
 	c.stall = true
-	expect("stall", 0, usbhost.ErrStall)
+	expect("stall", 0, usbhcd.ErrStall)
 	c.receive(0, frame(60))
 	expect("after all errors", 60, nil)
 }

@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"tinygo.org/x/drivers/repl"
+	"tinygo.org/x/drivers/usbhcd"
 	"tinygo.org/x/drivers/usbhid"
-	"tinygo.org/x/drivers/usbhost"
 	"tinygo.org/x/drivers/usbmsc"
 )
 
@@ -17,9 +17,9 @@ var (
 	mouse    = &usbhid.Mouse{}
 	disk     = &usbmsc.Disk{}
 
-	usb = &usbhost.Host{
-		Controller: usbhost.NewDWC2(),
-		Drivers:    []usbhost.Driver{keyboard, mouse, disk},
+	usb = &usbhcd.Host{
+		Controller: usbhcd.NewDWC2(),
+		Drivers:    []usbhcd.Driver{keyboard, mouse, disk},
 	}
 
 	console = &repl.REPL{

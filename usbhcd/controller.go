@@ -1,5 +1,5 @@
-// Package usbhost finds the devices on a USB bus and connects them to drivers.
-package usbhost
+// Package usbhcd finds the devices on a USB bus and connects them to drivers.
+package usbhcd
 
 import "errors"
 

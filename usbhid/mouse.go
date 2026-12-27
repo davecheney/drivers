@@ -1,6 +1,6 @@
 package usbhid
 
-import "tinygo.org/x/drivers/usbhost"
+import "tinygo.org/x/drivers/usbhcd"
 
 // Buttons has one bit for each mouse button.
 type Buttons uint8
@@ -13,7 +13,7 @@ const (
 
 // Mouse is a driver for one mouse.
 type Mouse struct {
-	ep      *usbhost.Endpoint
+	ep      *usbhcd.Endpoint
 	report  [8]byte
 	buttons Buttons
 	x, y    int
@@ -30,11 +30,11 @@ func (m *Mouse) Read() (x, y int, buttons Buttons) {
 // Connected returns whether the driver has a mouse.
 func (m *Mouse) Connected() bool { return m.ep != nil }
 
-// Match implements usbhost.Driver.
-func (m *Mouse) Match(i *usbhost.Interface) bool { return match(i, protocolMouse) }
+// Match implements usbhcd.Driver.
+func (m *Mouse) Match(i *usbhcd.Interface) bool { return match(i, protocolMouse) }
 
-// Attach implements usbhost.Driver.
-func (m *Mouse) Attach(h *usbhost.Host, i *usbhost.Interface) (err error) {
+// Attach implements usbhcd.Driver.
+func (m *Mouse) Attach(h *usbhcd.Host, i *usbhcd.Interface) (err error) {
 	m.ep, err = attach(h, i)
 	if err != nil {
 		m.ep = nil
@@ -42,13 +42,13 @@ func (m *Mouse) Attach(h *usbhost.Host, i *usbhost.Interface) (err error) {
 	return err
 }
 
-// Detach implements usbhost.Driver.
+// Detach implements usbhcd.Driver.
 func (m *Mouse) Detach() {
 	m.ep, m.buttons = nil, 0
 }
 
-// Poll implements usbhost.Driver.
-func (m *Mouse) Poll(h *usbhost.Host) {
+// Poll implements usbhcd.Driver.
+func (m *Mouse) Poll(h *usbhcd.Host) {
 	if n, ok := read(h, m.ep, m.report[:]); ok && n >= 3 {
 		m.buttons = Buttons(m.report[0])
 		m.x += int(int8(m.report[1]))

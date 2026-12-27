@@ -12,7 +12,7 @@ Status: draft 29, 2026-12-27. This is the design for the `ndm` branch.
 | `tmp102` | Uses `i2c.Conn` |
 | `ssd1306` | Uses `i2c.Conn` or `spi.Conn` |
 | `dma` | Buffers for the BCM283x |
-| `usbhost` | Hubs, and the DWC2 controller |
+| `usbhcd` | Hubs, and the DWC2 controller |
 | `usbhid`, `usbmsc` | Keyboard, mouse and disk |
 | `eth` | The LAN9512 and LAN9514 of the Raspberry Pi |
 | `mmc`, `block` | Design only, not agreed, on hold. See [Storage](#storage) |
@@ -48,11 +48,11 @@ Everything else is out of scope: other USB controllers and other boards.
 
 ## Package rule
 
-**A package is a class of device, as a uclass in U-Boot.** For example, `gpio`, `spi`, `i2c` and `usbhost`.
+**A package is a class of device, as a uclass in U-Boot.** For example, `gpio`, `spi`, `i2c` and `usbhcd`.
 
 - **The package has the interface of the class and its helpers.** These are available for all targets.
-- **Each other file is a driver for that class.** For example, `usbhost/dwc2.go` contains `usbhost.NewDWC2`, and `spi/pl022.go` contains `spi.NewPL022`.
-- **Build tags select the drivers.** `usbhost.NewDWC2` is available only for a chip that has this controller.
+- **Each other file is a driver for that class.** For example, `usbhcd/dwc2.go` contains `usbhcd.NewDWC2`, and `spi/pl022.go` contains `spi.NewPL022`.
+- **Build tags select the drivers.** `usbhcd.NewDWC2` is available only for a chip that has this controller.
 - **The names of the USB packages start with `usb`.** So `usbmsc.Disk` is clear without its import path.
 
 ## Methods and functions
@@ -80,8 +80,8 @@ There are three layers. Each one uses the layer below it through an interface.
 | Layer | Contents | Package |
 |---|---|---|
 | Class drivers | Keyboard, mouse, disk | `usbhid`, `usbmsc` |
-| `Host` | Enumeration, addresses, descriptors, hubs | `usbhost` |
-| `Controller` | DWC2, MUSB | `usbhost`, `dwc2.go`, `musb.go` |
+| `Host` | Enumeration, addresses, descriptors, hubs | `usbhcd` |
+| `Controller` | DWC2, MUSB | `usbhcd`, `dwc2.go`, `musb.go` |
 
 The program declares them as package variables. There is no registry and no lookup by name.
 
@@ -90,9 +90,9 @@ var (
 	keyboard = &usbhid.Keyboard{}
 	disk     = &usbmsc.Disk{}
 
-	usb = &usbhost.Host{
-		Controller: usbhost.NewDWC2(),
-		Drivers:    []usbhost.Driver{keyboard, disk},
+	usb = &usbhcd.Host{
+		Controller: usbhcd.NewDWC2(),
+		Drivers:    []usbhcd.Driver{keyboard, disk},
 	}
 )
 ```
@@ -153,7 +153,7 @@ type Controller interface {
 - `Transfer` on an interrupt endpoint has one packet, and returns `ErrNAK` immediately if the device has no data.
 - `Device` contains its parent hub and port, because split transactions need them.
 
-`internal/usbtest` has a simulated controller, hubs and devices. The tests of `usbhost`, `usbhid` and `usbmsc` use it.
+`internal/usbtest` has a simulated controller, hubs and devices. The tests of `usbhcd`, `usbhid` and `usbmsc` use it.
 
 ### Class drivers
 
@@ -210,7 +210,7 @@ A split transfer has two parts for each packet. The start split sends the reques
 - **For control and bulk transfers, the time is not important.** The driver repeats the complete split until the hub has a result.
 - **For interrupt transfers, the hub retains the result for a short time.** The driver starts in one of the first 4 microframes of a frame. It then asks in the second, third and fourth microframe after the start. So a poll of a keyboard can wait for up to 1 ms.
 - **After an error, the driver clears the buffer of the hub.** Otherwise the hub can refuse the transfers of other devices.
-- **`usbhost/dwc2_transfer.go` contains this logic without registers.** Its tests simulate the hub and its microframes, because QEMU has no split transactions.
+- **`usbhcd/dwc2_transfer.go` contains this logic without registers.** Its tests simulate the hub and its microframes, because QEMU has no split transactions.
 
 ### MUSB driver
 
@@ -795,9 +795,9 @@ The LAN9512 and the LAN9514 of the Pi 1B, 2B and 3B are a USB hub with an Ethern
 ```go
 nic = &eth.LAN95xx{MAC: eth.VideoCoreMAC}
 
-usb = &usbhost.Host{
-	Controller: usbhost.NewDWC2(),
-	Drivers:    []usbhost.Driver{nic},
+usb = &usbhcd.Host{
+	Controller: usbhcd.NewDWC2(),
+	Drivers:    []usbhcd.Driver{nic},
 }
 ```
 
@@ -810,11 +810,11 @@ func (d *LAN95xx) Receive(frame []byte) (int, error) // 0 if there is no frame
 - **The driver moves frames and has no network stack.** The example connects it to `lneto`. Another stack can use the same three methods.
 - **`eth` has no interface.** It has only one driver, and no function that accepts two.
 - **`MAC` is a function,** because the board has no EEPROM for the address. `VideoCoreMAC` asks the firmware for it with tag `0x10003`. The driver calls it when the device attaches.
-- **It is a `usbhost.Driver`.** It does not know which controller it uses.
+- **It is a `usbhcd.Driver`.** It does not know which controller it uses.
 
 ### Frames
 
-- **`Receive` does not wait.** The device sends an empty packet when it has no frame. Linux selects NAK instead, but `usbhost` repeats a bulk transfer after a NAK until its timeout.
+- **`Receive` does not wait.** The device sends an empty packet when it has no frame. Linux selects NAK instead, but `usbhcd` repeats a bulk transfer after a NAK until its timeout.
 - **One transfer has one frame.** The device can put more frames in one transfer, which is faster and needs a larger buffer. `Receive` accepts more than one frame, but the driver does not request it.
 - **`Send` adds an empty packet if the transfer fills its last USB packet,** as Linux does.
 - **The buffers are part of `LAN95xx`.** `Send` and `Receive` do not allocate memory.
@@ -941,7 +941,7 @@ I measured the first version, with line editing, usage messages and the `Output`
 
 ## USB tests in QEMU
 
-`examples/usbhost` and a disk test ran on QEMU's `raspi1ap` machine.
+`examples/usbhcd` and a disk test ran on QEMU's `raspi1ap` machine.
 
 | Test | Result |
 |---|---|
@@ -968,9 +968,9 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 | `i2c` | `Bus`, `Conn`, the bus in software, and one file for each controller | RP2040, AM335x, ESP32-C3 |
 | `st7735`, `st7789`, `tmp102`, `ssd1306` | The existing drivers, changed to use a `Conn` | all |
 | `dma` | `Buffer`, and one file for each chip family | BCM2835, BCM2836, BCM2837 |
-| `usbhost` | Interfaces and `Host` | all |
-| `usbhost`, `dwc2.go` | The controller driver | BCM2835, BCM2836, BCM2837 |
-| `usbhost`, `musb.go` | The controller driver | AM335x |
+| `usbhcd` | Interfaces and `Host` | all |
+| `usbhcd`, `dwc2.go` | The controller driver | BCM2835, BCM2836, BCM2837 |
+| `usbhcd`, `musb.go` | The controller driver | AM335x |
 | `usbhid`, `usbmsc` | The class drivers | all |
 | `eth` | `LAN95xx`, a USB driver | all |
 | `eth`, `videocore.go` | The MAC address of the board | BCM2835, BCM2836, BCM2837, BCM2711 |
@@ -981,7 +981,7 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 | `examples/lorenz` | The Lorenz attractor | `examples/lorenz/microview.json`, on the MicroView, and `xiao-esp32c3` with an SSD1306 on I2C |
 | `examples/macropad-rp2040` | Shows the keys, the encoder and an I2C scan on the display | `macropad-rp2040` |
 | `examples/macropad-rp2040-synth` | A small synthesizer | `macropad-rp2040` |
-| `examples/usbhost` | Prints keys, mouse motion and the start of a disk | the four boards |
+| `examples/usbhcd` | Prints keys, mouse motion and the start of a disk | the four boards |
 | `examples/eth` | A web server that gets its address with DHCP | the 1B, 2B and 3B |
 | `examples/framebuffer` | Colour bars, and a zoom into the Mandelbrot set | the four boards and the Pi 4B |
 
@@ -1005,7 +1005,7 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 
 | Step | Work | Result |
 |---|---|---|
-| 1 | `usbhost`, with attach and removal in `Poll`, the fake controller and unit tests | Complete |
+| 1 | `usbhcd`, with attach and removal in `Poll`, the fake controller and unit tests | Complete |
 | 2 | `dwc2.go`, with cache maintenance. It needs the hardware checks | Keyboard, mouse and disk on the Zero W. High-speed disks on the Pi 1B, 2B and 3B |
 | 3 | Split transactions. They need the hardware checks | Keyboard and mouse on the Pi 1B, 2B and 3B |
 
@@ -1058,7 +1058,7 @@ The programs start from a 32-bit U-Boot, on the boot partition of the SD card. T
 | `framebuffer` | all | `tinygo build -target=raspberrypi-3b -o fb.elf ./examples/framebuffer` |
 | `framebuffer/mandelbrot`, one core | all | `tinygo build -target=raspberrypi-3b -opt=2 -o mandel.elf ./examples/framebuffer/mandelbrot` |
 | `framebuffer/mandelbrot`, four cores | 2B, 3B, 4B | `tinygo build -target=raspberrypi-3b -scheduler=cores -gc=leaking -opt=2 -o mandel4.elf ./examples/framebuffer/mandelbrot` |
-| `usbhost` | Zero W, 1B, 2B, 3B | `tinygo build -target=raspberrypi-3b -o usb.elf ./examples/usbhost` |
+| `usbhcd` | Zero W, 1B, 2B, 3B | `tinygo build -target=raspberrypi-3b -o usb.elf ./examples/usbhcd` |
 | `eth` | 1B, 2B, 3B | `tinygo build -target=raspberrypi-3b -o eth.elf ./examples/eth` |
 
 Copy the ELF file to the boot partition. Then stop the automatic boot and start the program from the U-Boot prompt:
@@ -1154,7 +1154,7 @@ A 128x64 SPI module on a `pico` needs one more check, because of the note in the
 
 ### USB host
 
-`examples/usbhost` prints `connect a device` when it is ready. The devices need USB, not Bluetooth.
+`examples/usbhcd` prints `connect a device` when it is ready. The devices need USB, not Bluetooth.
 
 | Board | Connect | Expected result |
 |---|---|---|
@@ -1185,7 +1185,7 @@ A 128x64 SPI module on a `pico` needs one more check, because of the note in the
 
 ### PICO-8
 
-`p8pi` uses `framebuffer` and `usbhost` together. It is in the [pico8](https://github.com/davecheney/pico8) repository, on the `rpi-framebuffer` branch, and it is for the 3B.
+`p8pi` uses `framebuffer` and `usbhcd` together. It is in the [pico8](https://github.com/davecheney/pico8) repository, on the `rpi-framebuffer` branch, and it is for the 3B.
 
 ```sh
 git clone -b rpi-framebuffer https://github.com/davecheney/pico8

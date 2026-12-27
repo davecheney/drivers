@@ -6,15 +6,15 @@ import (
 	"time"
 
 	"tinygo.org/x/drivers/eth"
-	"tinygo.org/x/drivers/usbhost"
+	"tinygo.org/x/drivers/usbhcd"
 )
 
 var (
 	nic = &eth.LAN95xx{MAC: eth.VideoCoreMAC}
 
-	usb = &usbhost.Host{
-		Controller: usbhost.NewDWC2(),
-		Drivers:    []usbhost.Driver{nic},
+	usb = &usbhcd.Host{
+		Controller: usbhcd.NewDWC2(),
+		Drivers:    []usbhcd.Driver{nic},
 	}
 
 	web   server

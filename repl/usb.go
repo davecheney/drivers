@@ -2,15 +2,15 @@ package repl
 
 import (
 	"tinygo.org/x/drivers/internal/ascii"
-	"tinygo.org/x/drivers/usbhost"
+	"tinygo.org/x/drivers/usbhcd"
 )
 
 // USB returns the usb command, which prints the devices on a bus. Each line has the
 // address, the vendor and product in hexadecimal, the speed and the class of each interface.
-func USB(hosts ...*usbhost.Host) Command {
+func USB(hosts ...*usbhcd.Host) Command {
 	return indexed("usb", "tree", hosts,
-		func(h *usbhost.Host) string { return ascii.Itoa(len(h.Devices())) + " devices" },
-		func(out Port, h *usbhost.Host, args []string) error {
+		func(h *usbhcd.Host) string { return ascii.Itoa(len(h.Devices())) + " devices" },
+		func(out Port, h *usbhcd.Host, args []string) error {
 			if len(args) != 1 || args[0] != "tree" {
 				return ErrUsage
 			}

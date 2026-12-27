@@ -14,8 +14,8 @@ import (
 	"tinygo.org/x/drivers/i2c"
 	"tinygo.org/x/drivers/repl"
 	"tinygo.org/x/drivers/tda19988"
+	"tinygo.org/x/drivers/usbhcd"
 	"tinygo.org/x/drivers/usbhid"
-	"tinygo.org/x/drivers/usbhost"
 	"tinygo.org/x/tinyfont/freemono"
 )
 
@@ -24,9 +24,9 @@ var (
 	hdmi = &tda19988.Device{Bus: i2c0}
 
 	keyboard = &usbhid.Keyboard{}
-	usb      = &usbhost.Host{
-		Controller: usbhost.NewMUSB1(),
-		Drivers:    []usbhost.Driver{keyboard},
+	usb      = &usbhcd.Host{
+		Controller: usbhcd.NewMUSB1(),
+		Drivers:    []usbhcd.Driver{keyboard},
 	}
 )
 

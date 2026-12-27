@@ -1,4 +1,4 @@
-package usbhost
+package usbhcd
 
 import (
 	"errors"

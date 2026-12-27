@@ -6,23 +6,23 @@ import (
 	"time"
 
 	"tinygo.org/x/drivers/internal/usbtest"
-	"tinygo.org/x/drivers/usbhost"
+	"tinygo.org/x/drivers/usbhcd"
 )
 
 // device returns a simulated device, which sends the reports in the queue.
 func device(protocol byte, size byte, queue *[][]byte) *usbtest.Device {
 	return &usbtest.Device{
-		Speed: usbhost.Low, NumInterfaces: 1,
+		Speed: usbhcd.Low, NumInterfaces: 1,
 		Interfaces: []byte{9, 4, 0, 0, 1, 3, 1, protocol, 0, 9, 0x21, 0x11, 1, 0, 1, 0x22, 63, 0, 7, 5, 0x81, 3, size, 0, 1},
-		Control: func(s usbhost.Setup, data []byte) (int, error) {
+		Control: func(s usbhcd.Setup, data []byte) (int, error) {
 			if s.RequestType == 0x21 && s.Request == 0x0B && s.Value == 0 {
 				return 0, nil
 			}
-			return 0, usbhost.ErrStall // many mice refuse the idle request
+			return 0, usbhcd.ErrStall // many mice refuse the idle request
 		},
-		Transfer: func(ep *usbhost.Endpoint, data []byte) (int, error) {
+		Transfer: func(ep *usbhcd.Endpoint, data []byte) (int, error) {
 			if len(*queue) == 0 {
-				return 0, usbhost.ErrNAK
+				return 0, usbhcd.ErrNAK
 			}
 			n := copy(data, (*queue)[0])
 			*queue = (*queue)[1:]
@@ -31,18 +31,18 @@ func device(protocol byte, size byte, queue *[][]byte) *usbtest.Device {
 	}
 }
 
-func start(t *testing.T, d *usbtest.Device, driver usbhost.Driver) (*usbtest.Bus, *usbhost.Host) {
+func start(t *testing.T, d *usbtest.Device, driver usbhcd.Driver) (*usbtest.Bus, *usbhcd.Host) {
 	t.Helper()
 	b := usbtest.NewBus(t)
 	b.Plug(d)
-	h := &usbhost.Host{Controller: b, Drivers: []usbhost.Driver{driver}}
+	h := &usbhcd.Host{Controller: b, Drivers: []usbhcd.Driver{driver}}
 	if err := h.Start(); err != nil {
 		t.Fatal(err)
 	}
 	return b, h
 }
 
-func poll(t *testing.T, h *usbhost.Host) {
+func poll(t *testing.T, h *usbhcd.Host) {
 	t.Helper()
 	time.Sleep(time.Millisecond) // the interval of the endpoint
 	if err := h.Poll(); err != nil {

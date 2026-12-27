@@ -8,11 +8,11 @@ import (
 
 	"tinygo.org/x/drivers/gpio"
 	"tinygo.org/x/drivers/repl"
-	"tinygo.org/x/drivers/usbhost"
+	"tinygo.org/x/drivers/usbhcd"
 )
 
 var (
-	usb = &usbhost.Host{Controller: usbhost.NewDWC2()}
+	usb = &usbhcd.Host{Controller: usbhcd.NewDWC2()}
 
 	console = &repl.REPL{
 		Port: machine.Serial,
