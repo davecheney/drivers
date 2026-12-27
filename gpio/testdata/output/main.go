@@ -8,7 +8,7 @@ type device struct {
 }
 
 var (
-	led gpio.Output = gpio.NewOutput(25, gpio.ActiveHigh)
+	led gpio.Output = gpio.NewOutput(13, gpio.ActiveHigh)
 	dev             = &device{cs: gpio.NewOutput(17, gpio.ActiveLow)}
 )
 

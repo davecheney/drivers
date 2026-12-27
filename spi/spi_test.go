@@ -95,3 +95,34 @@ func TestPL022Divisors(t *testing.T) {
 		}
 	}
 }
+
+func TestAVRClock(t *testing.T) {
+	const clock = 16_000_000
+	// The divisors for SPR and SPI2X, ATmega328P datasheet table 19-5.
+	divisors := [2][4]uint32{{4, 16, 64, 128}, {2, 8, 32, 64}}
+	for _, test := range []struct{ frequency, rate uint32 }{
+		{4_294_967_295, 8_000_000},
+		{8_000_000, 8_000_000},
+		{7_999_999, 4_000_000},
+		{5_000_000, 4_000_000},
+		{2_000_000, 2_000_000},
+		{1_000_000, 1_000_000},
+		{500_000, 500_000},
+		{250_000, 250_000},
+		{249_999, 125_000},
+	} {
+		control, double, err := avrClock(clock, test.frequency)
+		if err != nil {
+			t.Errorf("%d: %v", test.frequency, err)
+			continue
+		}
+		if got := clock / divisors[double][control]; got != test.rate {
+			t.Errorf("%d: bit rate is %d, want %d", test.frequency, got, test.rate)
+		}
+	}
+	for _, frequency := range []uint32{0, 124_999} {
+		if _, _, err := avrClock(clock, frequency); err != errFrequency {
+			t.Errorf("%d: error is %v", frequency, err)
+		}
+	}
+}

@@ -27,5 +27,6 @@ var (
 		Width:        72,
 		Height:       40,
 		ColumnOffset: 28,
+		Buffer:       make([]byte, 72*40/8),
 	}
 )

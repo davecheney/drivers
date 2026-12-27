@@ -178,6 +178,10 @@ func TestDisplay(t *testing.T) {
 			for _, rotation := range []drivers.Rotation{drivers.Rotation0, drivers.Rotation180} {
 				c := newController(t)
 				d := &Device{Conn: connect(c), Width: size[0], Height: size[1], ColumnOffset: size[2], Rotation: rotation}
+				d.Buffer = make([]byte, int(size[0])*int(size[1])/8)
+				if size[0] == 0 {
+					d.Buffer = make([]byte, 128*64/8)
+				}
 				t.Run(name, func(t *testing.T) {
 					if err := d.Start(); err != nil {
 						t.Fatal(err)
@@ -215,14 +219,14 @@ func TestDisplay(t *testing.T) {
 func TestErrors(t *testing.T) {
 	for name, connect := range connections {
 		c := newController(t)
-		d := &Device{Conn: connect(c)}
+		d := &Device{Conn: connect(c), Buffer: make([]byte, 128*64/8)}
 		if err := d.Start(); err != nil {
 			t.Fatal(err)
 		}
 		if err := d.SetRotation(drivers.Rotation90); err != errRotation || d.Rotation != drivers.Rotation0 {
 			t.Errorf("%s: rotation 90: %v", name, err)
 		}
-		if err := d.Command(SETCONTRAST, make([]byte, 8)); err != errCommand {
+		if err := d.Command(SETCONTRAST, make([]byte, 26)); err != errCommand {
 			t.Errorf("%s: long command: %v", name, err)
 		}
 		c.err = errors.New("failed")
@@ -239,11 +243,15 @@ func TestErrors(t *testing.T) {
 			t.Errorf("%v: %v", size, err)
 		}
 	}
+	d := &Device{Conn: connections["I2C"](newController(t)), Buffer: make([]byte, 128*64/8-1)}
+	if err := d.Start(); err != errBufferSize {
+		t.Errorf("short buffer: %v", err)
+	}
 }
 
 func TestDraw(t *testing.T) {
 	c := newController(t)
-	d := &Device{Conn: connections["I2C"](c)}
+	d := &Device{Conn: connections["I2C"](c), Buffer: make([]byte, 128*64/8)}
 	if err := d.Start(); err != nil {
 		t.Fatal(err)
 	}

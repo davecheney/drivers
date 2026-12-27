@@ -15,6 +15,7 @@ var (
 	bus i2c.Bus = i2c.NewRP2040(rp.I2C0, 4, 5, 400_000)
 
 	display = &ssd1306.Device{
-		Conn: &ssd1306.I2C{Bus: bus, Address: ssd1306.Address_128_32},
+		Conn:   &ssd1306.I2C{Bus: bus, Address: ssd1306.Address_128_32},
+		Buffer: make([]byte, 128*64/8),
 	}
 )

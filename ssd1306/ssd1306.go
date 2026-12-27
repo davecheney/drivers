@@ -30,13 +30,13 @@ type Device struct {
 	Width, Height int16            // the default is 128x64
 	ColumnOffset  int16            // position of the panel in the display memory for Rotation0
 	Rotation      drivers.Rotation // Rotation0 or Rotation180, SetRotation changes it after Start
+	Buffer        []byte           // the frame, exactly Width*Height/8 bytes
 	ExternalVCC   bool             // the module supplies the panel voltage, the default is the charge pump
 
-	buffer []byte
-	cmd    [8]byte
+	cmd [26]byte
 }
 
-// Start resets the display, sets it up and clears it. It allocates the frame buffer.
+// Start resets the display, sets it up and clears it.
 func (d *Device) Start() error {
 	if d.Width == 0 {
 		d.Width = 128
@@ -48,8 +48,8 @@ func (d *Device) Start() error {
 		d.Height < 16 || d.Height > 64 || d.Height%8 != 0 {
 		return errSize
 	}
-	if d.buffer == nil {
-		d.buffer = make([]byte, int(d.Width)*int(d.Height)/8)
+	if len(d.Buffer) != int(d.Width)*int(d.Height)/8 {
+		return errBufferSize
 	}
 
 	if d.Reset != nil {
@@ -64,7 +64,7 @@ func (d *Device) Start() error {
 		pump, precharge = 0x10, 0x22
 	}
 	pins, contrast := d.panel()
-	if err := d.Conn.send([]byte{
+	if err := d.commands([]byte{
 		DISPLAYOFF,
 		SETDISPLAYCLOCKDIV, 0x80,
 		SETMULTIPLEX, byte(d.Height - 1),
@@ -79,7 +79,7 @@ func (d *Device) Start() error {
 		DISPLAYALLON_RESUME,
 		NORMALDISPLAY,
 		DEACTIVATE_SCROLL,
-	}, nil); err != nil {
+	}); err != nil {
 		return err
 	}
 	if err := d.SetRotation(d.Rotation); err != nil {
@@ -111,7 +111,7 @@ func (d *Device) panel() (pins, contrast byte) {
 	}
 }
 
-// Command sends a command with up to 7 bytes of data to the display.
+// Command sends a command with up to 25 bytes of data to the display.
 func (d *Device) Command(code uint8, data []byte) error {
 	if len(data) >= len(d.cmd) {
 		return errCommand
@@ -119,6 +119,11 @@ func (d *Device) Command(code uint8, data []byte) error {
 	d.cmd[0] = code
 	n := copy(d.cmd[1:], data)
 	return d.Conn.send(d.cmd[:1+n], nil)
+}
+
+// commands copies the commands, because an argument of Conn.send moves to the heap.
+func (d *Device) commands(c []byte) error {
+	return d.Conn.send(d.cmd[:copy(d.cmd[:], c)], nil)
 }
 
 // Display sends the frame buffer to the panel.
@@ -131,12 +136,12 @@ func (d *Device) Display() error {
 		COLUMNADDR, byte(first), byte(first + d.Width - 1),
 		PAGEADDR, 0, byte(d.Height/8 - 1),
 	})
-	return d.Conn.send(d.cmd[:6], d.buffer)
+	return d.Conn.send(d.cmd[:6], d.Buffer)
 }
 
 // ClearBuffer clears the frame buffer.
 func (d *Device) ClearBuffer() {
-	clear(d.buffer)
+	clear(d.Buffer)
 }
 
 // ClearDisplay clears the frame buffer and the panel.
@@ -153,9 +158,9 @@ func (d *Device) SetPixel(x, y int16, c color.RGBA) {
 	}
 	i, bit := int(x)+int(y/8)*int(d.Width), byte(1)<<(y%8)
 	if c.R|c.G|c.B != 0 {
-		d.buffer[i] |= bit
+		d.Buffer[i] |= bit
 	} else {
-		d.buffer[i] &^= bit
+		d.Buffer[i] &^= bit
 	}
 }
 
@@ -164,21 +169,21 @@ func (d *Device) GetPixel(x, y int16) bool {
 	if x < 0 || x >= d.Width || y < 0 || y >= d.Height {
 		return false
 	}
-	return d.buffer[int(x)+int(y/8)*int(d.Width)]>>(y%8)&1 != 0
+	return d.Buffer[int(x)+int(y/8)*int(d.Width)]>>(y%8)&1 != 0
 }
 
 // SetBuffer copies buffer to the frame buffer.
 func (d *Device) SetBuffer(buffer []byte) error {
-	if len(buffer) != len(d.buffer) {
+	if len(buffer) != len(d.Buffer) {
 		return errBufferSize
 	}
-	copy(d.buffer, buffer)
+	copy(d.Buffer, buffer)
 	return nil
 }
 
 // GetBuffer returns the frame buffer. Each byte has 8 pixels of one column, and bit 0 is the top one.
 func (d *Device) GetBuffer() []byte {
-	return d.buffer
+	return d.Buffer
 }
 
 // Size returns the size of the display.

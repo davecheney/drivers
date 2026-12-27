@@ -1,13 +1,13 @@
 # New driver model: GPIO, SPI, I2C, REPL and DWC2 USB host
 
-Status: draft 26, 2026-12-27. This is the design for the `ndm` branch.
+Status: draft 27, 2026-12-27. This is the design for the `ndm` branch.
 
 | Package | State |
 |---|---|
-| `gpio` | RP2040 output pins and open-drain pins |
+| `gpio` | RP2040 output pins and open-drain pins. ATmega328P output pins |
 | `i2c` | RP2040 controller and a bus in software |
 | `repl` | `Output`, `SPI`, `I2C` and `Display` commands |
-| `spi` | RP2040 controller and `Do` |
+| `spi` | RP2040 and ATmega328P controllers, and `Do` |
 | `st7735`, `st7789` | Use `spi.Conn` and `gpio.Output` |
 | `tmp102` | Uses `i2c.Conn` |
 | `ssd1306` | Uses `i2c.Conn` or `spi.Conn` |
@@ -445,7 +445,8 @@ This display controller connects to I2C or SPI. `Device` has one `Conn` field, a
 
 ```go
 var Display = &ssd1306.Device{
-	Conn: &ssd1306.I2C{Bus: I2C0, Address: ssd1306.Address_128_32},
+	Conn:   &ssd1306.I2C{Bus: I2C0, Address: ssd1306.Address_128_32},
+	Buffer: make([]byte, 128*64/8),
 }
 
 var Display = &ssd1306.Device{
@@ -454,17 +455,35 @@ var Display = &ssd1306.Device{
 		DC:   DC,
 	},
 	Width: 72, Height: 40, ColumnOffset: 28,
+	Buffer: make([]byte, 72*40/8),
 }
 ```
 
 - **`ssd1306.Conn` has one method,** which sends commands and then data. I2C uses a control byte to separate them, and SPI uses the DC pin.
 - **The DC pin is part of `ssd1306.SPI`,** because I2C does not have it.
 - **A program contains only the bus that it uses.**
-- **The driver has a frame buffer, and `Display` sends it.** `Start` allocates the buffer. Drawing does not allocate memory.
+- **The program supplies the frame buffer, and `Display` sends it.** In a package variable, `make` becomes static memory. The driver never allocates, so it builds with `-gc=none`.
 - **`Start` clears the display before it turns on the panel,** because the memory has random contents after power-on.
 - **The setup commands are the same as in the upstream driver.** For a size without a table entry, the driver also sends the reset values of the COM pins and the contrast.
 - **`Rotation90` and `Rotation270` return an error.** The upstream driver uses `Rotation0` for them.
 - **`Display` always sets the window.** The upstream driver does not do this for a 128x64 SPI display, because of a note about corruption after 128 frames. This needs a check on hardware.
+
+### SSD1306 on the MicroView
+
+`examples/lorenz` is the same program as on the fork's `dev` branch, with the new drivers. The SparkFun MicroView has an ATmega328P with 2048 bytes of RAM, and a 64x48 display on SPI.
+
+Both programs ran in simavr with a simulated display, and drew the same 400 frames. The new drivers needed 0.2% fewer cycles.
+
+| `-gc=none -serial=none` | Flash | RAM |
+|---|---:|---:|
+| Old drivers | 14587 | 1875 |
+| New drivers | 15831 | 2665 |
+| Old drivers, without type data | 14159 | 1447 |
+| New drivers, without type data | 14809 | 1643 |
+
+- **The new program does not fit in RAM yet.** TinyGo puts a description of each type that enters an interface in RAM, also when nothing reads it. The new drivers have more interfaces. The last two rows are from a TinyGo prototype that removes the descriptions.
+- **An AVR pin is also one integer.** `Set` on a static pin is one `sbi` or `cbi` instruction.
+- **The clock is not faster than the maximum.** `machine.SPI` rounds a divisor of 3 to 2, so a 5 MHz device receives 8 MHz.
 
 `st7735` and `st7789` have no frame buffer, so their `Display` does nothing. The `lcd` command calls it after each change, and operates all three drivers.
 
@@ -766,8 +785,8 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 
 | Package | Contents | Targets |
 |---|---|---|
-| `gpio` | `Output`, and one file for each chip family | RP2040 first |
-| `spi` | `Bus`, `Conn`, `Tx`, and one file for each controller | RP2040 first |
+| `gpio` | `Output`, and one file for each chip family | RP2040, ATmega328P |
+| `spi` | `Bus`, `Conn`, `Tx`, and one file for each controller | RP2040, ATmega328P |
 | `repl` | `REPL`, `Command`, and one function for each class of device | all |
 | `i2c` | `Bus`, `Conn`, the bus in software, and one file for each controller | RP2040 first |
 | `st7735`, `st7789`, `tmp102`, `ssd1306` | The existing drivers, changed to use a `Conn` | all |
@@ -777,6 +796,7 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 | `usbhid`, `usbmsc` | The class drivers | all |
 | `framebuffer` | `Buffer`, `Flush`, and one file for each controller | BCM2835, BCM2836, BCM2837, BCM2711 |
 | `examples/gpio` | Blink | `pico` |
+| `examples/lorenz` | The Lorenz attractor | `microview`, when TinyGo removes the unused type data |
 | `examples/usbhost` | Prints keys, mouse motion and the start of a disk | the four boards |
 | `examples/framebuffer` | Colour bars, and a zoom into the Mandelbrot set | the four boards and the Pi 4B |
 

@@ -10,6 +10,7 @@ import (
 )
 
 // TestOutputOneStore checks that Set on a static pin compiles to one register write.
+// On the AVR, the load and the store become one sbi or cbi instruction.
 func TestOutputOneStore(t *testing.T) {
 	if _, err := exec.LookPath("tinygo"); err != nil {
 		t.Skip("tinygo is not installed")
@@ -18,25 +19,41 @@ func TestOutputOneStore(t *testing.T) {
 	if _, err := os.ReadDir("."); err != nil {
 		t.Fatal(err)
 	}
-	for _, opt := range []string{"1", "2", "z"} {
-		t.Run("opt="+opt, func(t *testing.T) {
-			t.Parallel()
-			out := filepath.Join(t.TempDir(), "output.ll")
-			cmd := exec.Command("tinygo", "build", "-target=pico", "-opt="+opt, "-o", out, "./testdata/output")
-			if msg, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("%v\n%s", err, msg)
-			}
-			ir, err := os.ReadFile(out)
-			if err != nil {
-				t.Fatal(err)
-			}
-			checkOneStore(t, string(ir), "main.setHigh", "store volatile i32 33554432, ptr inttoptr (i32 -805306348 to ptr)") // GPIO_OUT_SET
-			checkOneStore(t, string(ir), "main.setLow", "store volatile i32 131072, ptr inttoptr (i32 -805306344 to ptr)")    // GPIO_OUT_CLR
-		})
+	for _, test := range []struct {
+		target    string
+		high, low []string
+	}{
+		{
+			"pico",
+			[]string{"store volatile i32 8192, ptr inttoptr (i32 -805306348 to ptr)"},   // GPIO_OUT_SET
+			[]string{"store volatile i32 131072, ptr inttoptr (i32 -805306344 to ptr)"}, // GPIO_OUT_CLR
+		},
+		{
+			"arduino",
+			[]string{"load volatile i8, ptr inttoptr (i16 40 to ptr)", "or i8 %0, 32", "store volatile i8 %1, ptr inttoptr (i16 40 to ptr)"},  // PORTC
+			[]string{"load volatile i8, ptr inttoptr (i16 43 to ptr)", "and i8 %0, -3", "store volatile i8 %1, ptr inttoptr (i16 43 to ptr)"}, // PORTD
+		},
+	} {
+		for _, opt := range []string{"1", "2", "z"} {
+			t.Run(test.target+"/opt="+opt, func(t *testing.T) {
+				t.Parallel()
+				out := filepath.Join(t.TempDir(), "output.ll")
+				cmd := exec.Command("tinygo", "build", "-target="+test.target, "-opt="+opt, "-o", out, "./testdata/output")
+				if msg, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("%v\n%s", err, msg)
+				}
+				ir, err := os.ReadFile(out)
+				if err != nil {
+					t.Fatal(err)
+				}
+				checkCode(t, string(ir), "main.setHigh", test.high)
+				checkCode(t, string(ir), "main.setLow", test.low)
+			})
+		}
 	}
 }
 
-func checkOneStore(t *testing.T, ir, name, store string) {
+func checkCode(t *testing.T, ir, name string, want []string) {
 	t.Helper()
 	m := regexp.MustCompile(`(?ms)^define [^\n]*@` + regexp.QuoteMeta(name) + `\([^\n]*\n(.*?)^}`).FindStringSubmatch(ir)
 	if m == nil {
@@ -50,7 +67,12 @@ func checkOneStore(t *testing.T, ir, name, store string) {
 			code = append(code, line)
 		}
 	}
-	if len(code) != 2 || !strings.HasPrefix(code[0], store) || !strings.HasPrefix(code[1], "ret void") {
-		t.Errorf("%s is not one store:\n%s", name, m[1])
+	want = append(want, "ret void")
+	ok := len(code) == len(want)
+	for i := 0; ok && i < len(want); i++ {
+		ok = strings.Contains(code[i], want[i])
+	}
+	if !ok {
+		t.Errorf("%s is not one register write:\n%s", name, m[1])
 	}
 }
