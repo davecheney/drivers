@@ -3,7 +3,7 @@
 //
 // It runs on the SparkFun MicroView:
 //
-//	tinygo flash -target=microview -gc=none -serial=none ./examples/lorenz
+//	tinygo flash -target=./examples/lorenz/microview.json -gc=none -serial=none ./examples/lorenz
 package main
 
 import (

@@ -506,7 +506,8 @@ Both programs ran in simavr with a simulated display, and drew the same 400 fram
 | Old drivers, without type data | 14159 | 1447 |
 | New drivers, without type data | 14809 | 1643 |
 
-- **The new program does not fit in RAM yet.** TinyGo puts a description of each type that enters an interface in RAM, also when nothing reads it. The new drivers have more interfaces. The last two rows are from a TinyGo prototype that removes the descriptions.
+- **These are the sizes with a trail of 120 points and 512 bytes of stack.** The new program did not fit. TinyGo puts a description of each type that enters an interface in RAM, also when nothing reads it. The new drivers have more interfaces. The last two rows are from a TinyGo prototype that removes the descriptions.
+- **Now the program fits, and runs on the MicroView.** It does not print the error of `Start`, which kept 200 bytes of types and text. The trail has 80 points. `examples/lorenz/microview.json` reserves 224 bytes of stack, and the program used 160 in simavr. It needs 2047 bytes of RAM with TinyGo 0.45.0, and 2017 with 0.46.0-dev.
 - **An AVR pin is also one integer.** `Set` on a static pin is one `sbi` or `cbi` instruction.
 - **The clock is not faster than the maximum.** `machine.SPI` rounds a divisor of 3 to 2, so a 5 MHz device receives 8 MHz.
 
@@ -836,7 +837,7 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 | `usbhid`, `usbmsc` | The class drivers | all |
 | `framebuffer` | `Buffer`, `Flush`, and one file for each controller | BCM2835, BCM2836, BCM2837, BCM2711 |
 | `examples/gpio` | Blink | `pico` |
-| `examples/lorenz` | The Lorenz attractor | `microview`, when TinyGo removes the unused type data |
+| `examples/lorenz` | The Lorenz attractor | `examples/lorenz/microview.json`, on the MicroView |
 | `examples/usbhost` | Prints keys, mouse motion and the start of a disk | the four boards |
 | `examples/framebuffer` | Colour bars, and a zoom into the Mandelbrot set | the four boards and the Pi 4B |
 

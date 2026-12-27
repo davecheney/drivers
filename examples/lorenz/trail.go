@@ -1,3 +1,3 @@
 package main
 
-const maxTrail = 120
+const maxTrail = 80
