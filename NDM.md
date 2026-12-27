@@ -885,6 +885,7 @@ To load the program on the serial line in place of the SD card, build with `-no-
 
 | Date | Board | Example | `ndm` commit | Result |
 |---|---|---|---|---|
+| 2026-12-27 | 3B | `framebuffer/mandelbrot`, one core and four cores | `64cf15b` | Pass, 656x512. No noise with `Flush`. Without it, the screen shows vertical lines of old pixels. The memory has a cache, and is as fast as other RAM |
 
 ### Pico examples
 
