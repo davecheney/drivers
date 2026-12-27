@@ -252,6 +252,7 @@ var (
 
 - **`New` returns the bank of the chip.** `Output` and `Input` configure a pin and return it.
 - **`State` reads the function and the level of a pin,** and does not change the pin. The REPL uses it to show all the pins.
+- **The AM335x has four banks of 32 pins.** `New(1)` returns bank 1, and its pin 21 is GPIO1_21 in the documents of the chip.
 - **The Raspberry Pi 3B has two banks.** `NewFirmware` returns the second one. Its 8 lines are on a chip that only the firmware can use, so each operation is a mailbox message. The two LEDs are on lines 2 and 7.
 - **A pin from `New` still compiles to one store.** `TestOutputOneStore` checks this.
 
@@ -455,12 +456,15 @@ type Bus interface {
 - **A reserved address returns an error.** This includes zero, so a `Conn` without an address does not send a general call.
 - **Each transfer has a timeout.** After a timeout, the RP2040 driver resets the controller before the next transfer.
 
-There are two buses:
+There are three buses:
 
 | Constructor | Pins |
 |---|---|
 | `NewRP2040` | The pins that the controller can use |
+| `NewAM335x` | The fixed pins of bus 0, 1 or 2 |
 | `NewBitBang` | Any two `gpio.OpenDrain` pins, on any chip |
+
+On a BeagleBone Black, `NewAM335x(0, 400_000)` finds the same devices as U-Boot, and reads the same data from the EEPROM.
 
 `tmp102.Device` has no `Start`, because the sensor measures from power-on. The example uses 13368 bytes of flash at `-opt=z`, against 10876 with the upstream driver and `machine.I2C`. Most of the difference is the timeout, the error texts and type data.
 
@@ -783,7 +787,8 @@ var Console = &repl.REPL{
 - **The index is always necessary,** also with one device. Without this rule, `spi 0 2a` has two meanings.
 - **For `spi`, the index selects a device and not a bus,** because a transfer needs a CS pin and a speed. `spi 0 m3 9f` uses mode 3.
 - **For `usb`, the index selects a host.** `usb 0 tree` prints its devices.
-- **For `i2c`, the index selects a bus,** and the person types the address. The scan needs this. It reads one byte from each address, because a write can change a device.
+- **For `i2c`, the index selects a bus,** and the person types the address. The scan needs this. It reads one byte from each address, because a write can change a device. `i2c 0 probe 50` does the same for one address.
+- **A register number with 4 digits has 2 bytes.** `i2c 0 read 50 0000 16` reads an EEPROM that needs 2 bytes.
 - **A command is for devices that the program declares.** `repl.Output` operates only the pins in its list.
 - **`repl.GPIO` operates all the pins of a bank.** The index selects the bank, and the next number is the pin. There is no protection: `gpio 0 14 output` stops the serial console of a Raspberry Pi.
 - **A command uses the same interface as a program.** `repl.Output` accepts any `gpio.Output`. A new chip needs no new command.
@@ -839,7 +844,7 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 
 | Package | Contents | Targets |
 |---|---|---|
-| `gpio` | `Output`, `Bank`, and one file for each chip family | RP2040, ATmega328P, BCM283x |
+| `gpio` | `Output`, `Bank`, and one file for each chip family | RP2040, ATmega328P, BCM283x, AM335x |
 | `spi` | `Bus`, `Conn`, `Tx`, and one file for each controller | RP2040, ATmega328P |
 | `repl` | `REPL`, `Command`, and one function for each class of device | all |
 | `i2c` | `Bus`, `Conn`, the bus in software, and one file for each controller | RP2040 first |

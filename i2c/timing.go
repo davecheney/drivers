@@ -26,3 +26,19 @@ func dwTiming(clock, frequency uint32) (timing, error) {
 	}
 	return t, nil
 }
+
+const omapSampleClock = 12_000_000
+
+// omapTiming returns the SCLL and SCLH settings of an OMAP controller, for 25 kHz to 400 kHz.
+// The controller adds 7 to low and 5 to high.
+func omapTiming(frequency uint32) (timing, error) {
+	if frequency < 25_000 || frequency > 400_000 {
+		return timing{}, errFrequency
+	}
+	period := (omapSampleClock + frequency - 1) / frequency
+	low := period - period/2
+	if frequency > 100_000 {
+		low = period * 3 / 5 // fast mode has a longer low time, NXP UM10204 table 10
+	}
+	return timing{low: low - 7, high: period - low - 5}, nil
+}

@@ -43,6 +43,12 @@ func TestOutputOneStore(t *testing.T) {
 			[]string{"store volatile i32 131072, ptr inttoptr (i32 1059061800 to ptr)"}, // GPCLR0
 		},
 		{
+			"beaglebone-black",
+			"./testdata/bank",
+			[]string{"store volatile i32 8192, ptr inttoptr (i32 1208271252 to ptr)"},   // SETDATAOUT
+			[]string{"store volatile i32 131072, ptr inttoptr (i32 1208271248 to ptr)"}, // CLEARDATAOUT
+		},
+		{
 			"arduino",
 			"./testdata/output",
 			[]string{"load volatile i8, ptr inttoptr (i16 40 to ptr)", "or i8 %0, 32", "store volatile i8 %1, ptr inttoptr (i16 40 to ptr)"},  // PORTC

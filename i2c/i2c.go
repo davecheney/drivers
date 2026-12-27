@@ -14,6 +14,7 @@ var (
 	errNoAck     = errors.New("i2c: device did not accept the data")
 	errAddress   = errors.New("i2c: address is missing or reserved")
 	errEmpty     = errors.New("i2c: transfer has no data")
+	errLength    = errors.New("i2c: transfer is too long")
 	errTimeout   = errors.New("i2c: timeout")
 	errBus       = errors.New("i2c: bus is not available")
 	errFrequency = errors.New("i2c: frequency is not possible")

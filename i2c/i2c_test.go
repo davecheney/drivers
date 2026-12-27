@@ -263,3 +263,33 @@ func TestDWTiming(t *testing.T) {
 		}
 	}
 }
+
+func TestOMAPTiming(t *testing.T) {
+	for _, frequency := range []uint32{25_000, 99_999, 100_000, 100_001, 333_333, 400_000} {
+		got, err := omapTiming(frequency)
+		if err != nil {
+			t.Errorf("%d: %v", frequency, err)
+			continue
+		}
+		low, high := got.low+7, got.high+5
+		if got.low > 255 || got.high > 255 {
+			t.Errorf("%d: %+v does not fit in the registers", frequency, got)
+		}
+		if omapSampleClock/(low+high) > frequency {
+			t.Errorf("%d: the clock is %d", frequency, omapSampleClock/(low+high))
+		}
+		// NXP UM10204 table 10, in ns.
+		minLow, minHigh := uint32(4700), uint32(4000)
+		if frequency > 100_000 {
+			minLow, minHigh = 1300, 600
+		}
+		if low*1000/12 < minLow || high*1000/12 < minHigh {
+			t.Errorf("%d: low is %d ns and high is %d ns", frequency, low*1000/12, high*1000/12)
+		}
+	}
+	for _, frequency := range []uint32{0, 24_999, 400_001} {
+		if _, err := omapTiming(frequency); err != errFrequency {
+			t.Errorf("%d: error is %v", frequency, err)
+		}
+	}
+}

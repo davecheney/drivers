@@ -126,3 +126,24 @@ func TestAVRClock(t *testing.T) {
 		}
 	}
 }
+
+func TestMcSPIDivisor(t *testing.T) {
+	for _, test := range []struct {
+		frequency, divisor uint32
+		err                error
+	}{
+		{48_000_000, 1, nil},
+		{100_000_000, 1, nil},
+		{47_999_999, 2, nil},
+		{20_000_000, 3, nil}, // 16 MHz
+		{1_000_000, 48, nil},
+		{11_719, 4096, nil},
+		{11_718, 0, errFrequency},
+		{0, 0, errFrequency},
+	} {
+		divisor, err := mcspiDivisor(48_000_000, test.frequency)
+		if divisor != test.divisor || err != test.err {
+			t.Errorf("mcspiDivisor(%d) = %d, %v, want %d, %v", test.frequency, divisor, err, test.divisor, test.err)
+		}
+	}
+}
