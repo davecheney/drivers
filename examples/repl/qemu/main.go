@@ -14,12 +14,12 @@ package main
 import (
 	"machine"
 	"runtime/volatile"
-	"strconv"
 	"time"
 	"unsafe"
 
 	"tinygo.org/x/drivers/gpio"
 	"tinygo.org/x/drivers/i2c"
+	"tinygo.org/x/drivers/internal/ascii"
 	"tinygo.org/x/drivers/repl"
 	"tinygo.org/x/drivers/spi"
 	"tinygo.org/x/drivers/st7735"
@@ -123,10 +123,10 @@ func show(out repl.Port, args []string) error {
 
 func appendColor(line []byte, prefix string, c uint16) []byte {
 	line = append(line, prefix...)
-	line = strconv.AppendUint(line, uint64(c>>11)*255/31, 10)
+	line = ascii.AppendUint(line, uint(c>>11)*255/31)
 	line = append(line, ';')
-	line = strconv.AppendUint(line, uint64(c>>5&63)*255/63, 10)
+	line = ascii.AppendUint(line, uint(c>>5&63)*255/63)
 	line = append(line, ';')
-	line = strconv.AppendUint(line, uint64(c&31)*255/31, 10)
+	line = ascii.AppendUint(line, uint(c&31)*255/31)
 	return append(line, 'm')
 }

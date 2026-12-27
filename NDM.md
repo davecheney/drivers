@@ -557,7 +557,7 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 
 - **`gpio` is the first package.** It receives a new chip family or a new feature only when another driver in the fork needs it.
 - **`gpio` uses only `device/...`.** `spi` and `i2c` also call `machine.CPUFrequency`. None of them needs a change to TinyGo.
-- **`spi` and `repl` must not import `fmt`.** `encoding/hex` imports it, and added 42 KB to the SPI example. `strconv.ParseUint` adds 6 KB, because its errors quote the text. `repl` has its own parser until the helpers of issue #959 are available.
+- **`spi` and `repl` must not import `fmt`.** `encoding/hex` imports it, and added 42 KB to the SPI example. `strconv.ParseUint` adds 6 KB, because its errors quote the text. Use `internal/ascii` to parse and print numbers.
 - **The USB example needs a TinyGo build with the Pi targets.** TinyGo 0.45.0 does not have them.
 
 ## Plan

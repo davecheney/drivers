@@ -175,30 +175,19 @@ func TestDisplay(t *testing.T) {
 func TestParseUint(t *testing.T) {
 	for _, test := range []struct {
 		s           string
-		base, limit uint32
-		want        uint32
+		limit, want uint
 		ok          bool
 	}{
-		{"0", 10, 3, 0, true},
-		{"3", 10, 3, 3, true},
-		{"4", 10, 3, 0, false},
-		{"32767", 10, 32767, 32767, true},
-		{"32768", 10, 32767, 0, false},
-		{"0fF", 16, 255, 255, true},
-		{"100", 16, 255, 0, false},
-		{"ffffffff", 16, 0xffffffff, 0xffffffff, true},
-		{"100000000", 16, 0xffffffff, 0, false},
-		{"99999999999999999999", 10, 0xffffffff, 0, false},
-		{"", 10, 9, 0, false},
-		{"-1", 10, 9, 0, false},
-		{"a", 10, 99, 0, false},
-		{"g", 16, 99, 0, false},
-		{"/", 10, 0xffffffff, 0, false},
-		{":", 10, 0xffffffff, 0, false},
-		{"\x11", 10, 0xffffffff, 0, false},
-		{"\x01", 16, 0xffffffff, 0, false},
+		{"0", 3, 0, true},
+		{"3", 3, 3, true},
+		{"4", 3, 0, false},
+		{"32767", 32767, 32767, true},
+		{"32768", 32767, 0, false},
+		{"", 9, 0, false},
+		{"-1", 9, 0, false},
+		{"a", 99, 0, false},
 	} {
-		got, err := parseUint(test.s, test.base, test.limit)
+		got, err := parseUint(test.s, test.limit)
 		if got != test.want || (err == nil) != test.ok {
 			t.Errorf("%q: got %d, %v", test.s, got, err)
 		}

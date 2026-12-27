@@ -1,8 +1,7 @@
 package repl
 
 import (
-	"strconv"
-
+	"tinygo.org/x/drivers/internal/ascii"
 	"tinygo.org/x/drivers/usbhost"
 )
 
@@ -10,7 +9,7 @@ import (
 // address, the vendor and product in hexadecimal, the speed and the class of each interface.
 func USB(hosts ...*usbhost.Host) Command {
 	return indexed("usb", "tree", hosts,
-		func(h *usbhost.Host) string { return strconv.Itoa(len(h.Devices())) + " devices" },
+		func(h *usbhost.Host) string { return ascii.Itoa(len(h.Devices())) + " devices" },
 		func(out Port, h *usbhost.Host, args []string) error {
 			if len(args) != 1 || args[0] != "tree" {
 				return ErrUsage
@@ -20,9 +19,9 @@ func USB(hosts ...*usbhost.Host) Command {
 				for p := d.Parent; p != nil; p = p.Parent {
 					line += "  "
 				}
-				line += strconv.Itoa(int(d.Address)) + ": " + hex4(d.Vendor) + ":" + hex4(d.Product) + " " + d.Speed.String() + ", class"
+				line += ascii.Itoa(int(d.Address)) + ": " + hex4(d.Vendor) + ":" + hex4(d.Product) + " " + d.Speed.String() + ", class"
 				for _, i := range d.Interfaces {
-					line += " " + strconv.Itoa(int(i.Class))
+					line += " " + ascii.Itoa(int(i.Class))
 				}
 				out.Write([]byte(line + "\r\n"))
 			}
@@ -31,6 +30,6 @@ func USB(hosts ...*usbhost.Host) Command {
 }
 
 func hex4(v uint16) string {
-	s := strconv.FormatUint(uint64(v), 16)
+	s := string(ascii.AppendHex(nil, v, false))
 	return "0000"[len(s):] + s
 }

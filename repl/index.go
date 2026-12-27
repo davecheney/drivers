@@ -2,7 +2,8 @@ package repl
 
 import (
 	"errors"
-	"strconv"
+
+	"tinygo.org/x/drivers/internal/ascii"
 )
 
 var errNoDevice = errors.New("repl: no device with this index")
@@ -16,15 +17,15 @@ func indexed[T any](name, usage string, devices []T, describe func(T) string, ru
 		Run: func(out Port, args []string) error {
 			if len(args) == 0 {
 				for i, device := range devices {
-					out.Write([]byte(strconv.Itoa(i) + ": " + describe(device) + "\r\n"))
+					out.Write([]byte(ascii.Itoa(i) + ": " + describe(device) + "\r\n"))
 				}
 				return nil
 			}
-			i, err := parseUint(args[0], 10, 0xffff)
-			if err != nil {
-				return err
+			i, ok := ascii.ParseUint(args[0])
+			if !ok {
+				return ErrUsage
 			}
-			if int(i) >= len(devices) {
+			if i >= uint(len(devices)) {
 				return errNoDevice
 			}
 			return run(out, devices[i], args[1:])

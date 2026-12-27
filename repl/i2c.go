@@ -21,7 +21,7 @@ func I2C(buses ...i2c.Bus) Command {
 			address, register := head[0], head[1:]
 			switch {
 			case args[0] == "read" && len(args) == 4:
-				count, err := parseUint(args[3], 10, 256)
+				count, err := parseUint(args[3], 256)
 				if err != nil {
 					return err
 				}

@@ -2,9 +2,9 @@ package repl
 
 import (
 	"image/color"
-	"strconv"
 
 	"tinygo.org/x/drivers"
+	"tinygo.org/x/drivers/internal/ascii"
 )
 
 // Screen is a display with a controller that accepts commands.
@@ -21,7 +21,7 @@ func Display(displays ...Screen) Command {
 	return indexed("lcd", "fill <rrggbb> | rect <x> <y> <w> <h> <rrggbb> | rotate <0-3> | cmd <hex byte>...", displays,
 		func(d Screen) string {
 			w, h := d.Size()
-			return strconv.Itoa(int(w)) + "x" + strconv.Itoa(int(h))
+			return ascii.Itoa(int(w)) + "x" + ascii.Itoa(int(h))
 		},
 		func(out Port, d Screen, args []string) error {
 			if len(args) < 2 {
@@ -39,7 +39,7 @@ func Display(displays ...Screen) Command {
 			case verb == "rect" && len(args) == 5:
 				var v [4]int16
 				for i := range v {
-					n, err := parseUint(args[i], 10, 0x7fff)
+					n, err := parseUint(args[i], 0x7fff)
 					if err != nil {
 						return ErrUsage
 					}
@@ -51,7 +51,7 @@ func Display(displays ...Screen) Command {
 				}
 				return show(d, d.FillRectangle(v[0], v[1], v[2], v[3], c))
 			case verb == "rotate" && len(args) == 1:
-				n, err := parseUint(args[0], 10, 3)
+				n, err := parseUint(args[0], 3)
 				if err != nil {
 					return ErrUsage
 				}
@@ -76,8 +76,8 @@ func show(d Screen, err error) error {
 }
 
 func parseColor(s string) (color.RGBA, error) {
-	n, err := parseUint(s, 16, 0xffffff)
-	if err != nil || len(s) != 6 {
+	n, ok := ascii.ParseHex[uint32](s)
+	if !ok || len(s) != 6 {
 		return color.RGBA{}, ErrUsage
 	}
 	return color.RGBA{R: uint8(n >> 16), G: uint8(n >> 8), B: uint8(n), A: 255}, nil
