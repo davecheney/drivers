@@ -1,21 +1,24 @@
-# New driver model: GPIO, SPI, REPL and DWC2 USB host
+# New driver model: GPIO, SPI, I2C, REPL and DWC2 USB host
 
-Status: draft 17, 2026-12-27. This is the design for the `ndm` branch.
+Status: draft 18, 2026-12-27. This is the design for the `ndm` branch.
 
 | Package | State |
 |---|---|
-| `gpio` | RP2040 output pins |
-| `repl` | `Output`, `SPI` and `Display` commands |
+| `gpio` | RP2040 output pins and open-drain pins |
+| `i2c` | RP2040 controller and a bus in software |
+| `repl` | `Output`, `SPI`, `I2C` and `Display` commands |
 | `spi` | RP2040 controller and `Do` |
 | `st7735`, `st7789` | Use `spi.Conn` and `gpio.Output` |
+| `tmp102` | Uses `i2c.Conn` |
 | `usbhost` | Not started |
 
 ## Goal
 
-This design has four parts. The three driver parts use the same rules for construction and `Start`.
+This design has five parts. The four driver parts use the same rules for construction and `Start`.
 
 - **A GPIO output pin** is the small proof. It shows that a driver behind an interface can cost the same as `machine.Pin`.
 - **An SPI bus with an ST7735 display** shows how a device uses a bus.
+- **An I2C bus with a TMP102 temperature sensor** shows a bus where each transfer is a complete transaction.
 - **A REPL** operates the devices from a serial terminal, for experiments.
 - **USB host** is the main work.
 
@@ -30,7 +33,7 @@ A TinyGo program can use a keyboard, a mouse and a disk on the USB port of these
 
 All four use the same DWC2 controller, so they need one controller driver.
 
-The GPIO and SPI parts use the RP2040.
+The GPIO, SPI and I2C parts use the RP2040.
 
 Everything else is out of scope: framebuffers, other USB controllers, other boards, and Ethernet.
 
@@ -220,7 +223,18 @@ The result has limits:
 
 `TestOutputOneStore` compiles two static pins, one of them in a device, and fails if `Set` is not one store to the correct register.
 
-The prototype has output pins only. It has no inputs, pulls, interrupts or open-drain outputs.
+### Open-drain pins
+
+```go
+type OpenDrain interface {
+	Set(low bool)
+	Get() (low bool)
+}
+```
+
+The I2C bus in software needs pins that it can pull low, release and read. `NewOpenDrain` releases the pin and enables its pull-up. It has no polarity, because only a low level is active on such a wire.
+
+There are no inputs, other pulls or interrupts.
 
 ## SPI
 
@@ -342,6 +356,43 @@ A CS pin that is a package variable is inactive before `main` runs. So a device 
 
 `st7735` and `st7789` contain the same code for windows and drawing. A helper for this class of display can replace both copies, after both drivers operate on hardware.
 
+## I2C
+
+`machine.I2C` has the same problem as `machine.SPI`: it contains the registers, the driver, the pins and the speed.
+
+```go
+var I2C0 i2c.Bus = i2c.NewRP2040(rp.I2C0, 4, 5, 400_000) // SDA, SCL, maximum speed
+
+var Temp = &tmp102.Device{Conn: i2c.Conn{Bus: I2C0, Address: tmp102.Address}}
+
+type Bus interface {
+	Transfer(address uint8, prefix, w, r []byte) error
+}
+```
+
+- **The speed belongs to the bus.** Each device sees all clock pulses, so the slowest device sets the limit. In SPI, the speed belongs to the device.
+- **The address belongs to the device,** and is in its `Conn`.
+- **There is no `Do`.** One `Transfer` is a complete transaction, from the start condition to the stop condition.
+- **`prefix` is a register number or a command.** `Transfer` writes `prefix` and `w` as one message. Without `prefix`, a driver must copy both into one buffer.
+- **`ReadRegister` and `WriteRegister` are helpers of the class.** They do not allocate memory.
+- **There is no `Start`.** The first transfer starts the bus, as for SPI. Incorrect pins or an impossible speed return an error from that transfer.
+- **A reserved address returns an error.** This includes zero, so a `Conn` without an address does not send a general call.
+- **Each transfer has a timeout.** After a timeout, the RP2040 driver resets the controller before the next transfer.
+
+There are two buses:
+
+| Constructor | Pins |
+|---|---|
+| `NewRP2040` | The pins that the controller can use |
+| `NewBitBang` | Any two `gpio.OpenDrain` pins, on any chip |
+
+`tmp102.Device` has no `Start`, because the sensor measures from power-on. The example uses 13368 bytes of flash at `-opt=z`, against 10876 with the upstream driver and `machine.I2C`. Most of the difference is the timeout, the error texts and type data.
+
+Not solved:
+
+- **A device that holds SDA low,** for example after a reset during a read. The bus returns an error. Clock pulses can release the device.
+- **Controller mode only.** The RP2040 cannot be a target on the bus.
+
 ## REPL
 
 A REPL lets a person operate the devices of a program from a serial terminal. U-Boot has the same type of commands: `gpio`, `i2c`, `spi`, `sf` and `usb`. When we add a device to `ndm`, we can add a command to experiment with it.
@@ -353,6 +404,10 @@ A REPL lets a person operate the devices of a program from a serial terminal. U-
 > gpio 0 on
 > spi 0 9f 0 0 0
 ff ef 40 18
+> i2c 0 scan
+48 50
+> i2c 0 read 48 0 2
+19 00
 > lcd 0 fill ff0000
 ```
 
@@ -378,6 +433,7 @@ var Console = &repl.REPL{
 - **A command without arguments prints the list,** with the pins of each device.
 - **The index is always necessary,** also with one device. Without this rule, `spi 0 2a` has two meanings.
 - **For `spi`, the index selects a device and not a bus,** because a transfer needs a CS pin and a speed. `spi 0 m3 9f` uses mode 3.
+- **For `i2c`, the index selects a bus,** and the person types the address. The scan needs this. It reads one byte from each address, because a write can change a device.
 - **A command is for devices that the program declares.** A person cannot select a pin number at the prompt, so a typing error cannot operate an unknown pin.
 - **A command uses the same interface as a program.** `repl.Output` accepts any `gpio.Output`. A new chip needs no new command.
 - **A new class of device adds one function that returns a `Command`.** A program that does not use it does not contain it.
@@ -431,6 +487,7 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 | `gpio` | `Output`, and one file for each chip family | RP2040 first |
 | `spi` | `Bus`, `Conn`, `Tx`, and one file for each controller | RP2040 first |
 | `repl` | `REPL`, `Command`, and one function for each class of device | all |
+| `i2c` | `Bus`, `Conn`, the bus in software, and one file for each controller | RP2040 first |
 | `st7735` | The existing driver, changed to use `spi.Conn` | all |
 | `usbhost` | Interfaces, `Host`, class drivers, fake controller | all |
 | `usbhost/dwc2` | The controller driver | BCM2835, BCM2836, BCM2837 |
@@ -438,8 +495,8 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 | `examples/usbhost` | A device tree and a small program | the four boards |
 
 - **`gpio` is the first package.** It receives a new chip family or a new feature only when another driver in the fork needs it.
-- **`gpio` uses only `device/...`.** `spi` also calls `machine.CPUFrequency`. Neither needs a change to TinyGo.
-- **`spi` and `repl` must not import `fmt`.** `encoding/hex` imports it, and added 42 KB to the SPI example. `strconv.ParseUint` adds 6 KB, because its errors quote the text.
+- **`gpio` uses only `device/...`.** `spi` and `i2c` also call `machine.CPUFrequency`. None of them needs a change to TinyGo.
+- **`spi` and `repl` must not import `fmt`.** `encoding/hex` imports it, and added 42 KB to the SPI example. `strconv.ParseUint` adds 6 KB, because its errors quote the text. `repl` has its own parser until the helpers of issue #959 are available.
 - **The USB example needs a TinyGo build with the Pi targets.** TinyGo 0.45.0 does not have them.
 
 ## Plan
@@ -448,7 +505,9 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 2. `repl` with the `Output` command. This is complete.
 3. `spi` with the RP2040 controller, a fake bus for unit tests, and a REPL command that sends bytes in one transaction.
 4. `st7735` and `st7789`, changed to use `spi.Conn` and `gpio.Output`. These are written and need the hardware checks.
-5. USB host, in these steps:
+5. `i2c` with the RP2040 controller and a bus in software, `tmp102`, and a REPL command. These are written and the controller needs the hardware checks.
+6. `ssd1306`, which connects to I2C or SPI.
+7. USB host, in these steps:
 
 | Step | Work | Result |
 |---|---|---|
@@ -466,11 +525,17 @@ The host tests use fakes. These checks need a `pico`.
 | `examples/repl` | serial terminal | `gpio 0 on` and `gpio 0 off` control the LED. `help` prints the command list |
 | `examples/spi` | GP19 to GP16 | `spi 0 2a 0 ff` prints `2a 00 ff` |
 | `examples/spi` | nothing on GP16, logic analyser on GP17, GP18, GP19 | One transaction: CS (GP17) is low for all three bytes, and the clock (GP18) is not above 1 MHz |
+| `examples/i2c` | TMP102 or other device on GP4 (SDA) and GP5 (SCL) | `i2c 0 scan` prints its address |
+| `examples/i2c` | the same device on GP6 (SDA) and GP7 (SCL) | `i2c 1 scan` prints its address |
+| `examples/i2c` | nothing | Both scans print an empty line |
+| `examples/tmp102` | TMP102 on GP4 (SDA) and GP5 (SCL) | A temperature each second. Without the sensor, an error each second |
 
 - **CS must be high from startup until the first command,** and must not go high before the last clock edge.
 - **`Write` with more than 8 bytes needs a check on hardware.** The receive FIFO overflows by design, and QEMU does not model that. `examples/st7735` does this.
 
 The other PL022 transfer code ran on QEMU's `lm3s6965evb` machine in loopback mode, and passed.
+
+The bus in software and `tmp102` ran on QEMU's `mps2-an385` machine with a simulated TMP105, and passed. QEMU has no model of the RP2040 I2C controller. A read of more than 16 bytes, for example `i2c 0 read 48 0 40`, checks its FIFO limit.
 
 If the USB serial port does not appear, build with `-serial=uart` and use GP0 (TX) and GP1 (RX).
 

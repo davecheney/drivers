@@ -7,6 +7,15 @@ type Output interface {
 	Set(active bool)
 }
 
+// OpenDrain is a pin on a wire that other devices can pull low too.
+type OpenDrain interface {
+	// Set pulls the wire low or releases it.
+	Set(low bool)
+
+	// Get reports whether this pin or a device pulls the wire low.
+	Get() (low bool)
+}
+
 // Polarity is the level at which a signal is active.
 type Polarity bool
 

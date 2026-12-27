@@ -56,3 +56,42 @@ func (p OutputPin) String() string {
 	}
 	return s + ", active high"
 }
+
+// OpenDrainPin is an open-drain pin with a pull-up.
+type OpenDrainPin uint8
+
+// NewOpenDrain enables an open-drain pin and releases it. It panics if the pin does not exist.
+func NewOpenDrain(offset uint8) OpenDrainPin {
+	pin := OpenDrainPin(offset)
+	pin.setup()
+	return pin
+}
+
+func (p OpenDrainPin) setup() {
+	if p > 29 {
+		panic("gpio: no such pin")
+	}
+	p.Set(false)
+	rp.SIO.GPIO_OUT_CLR.Set(1 << p)
+	rp2040.EnablePullUp(uint8(p))
+	rp2040.SetFunction(uint8(p), rp2040.FunctionSIO)
+}
+
+// Set implements OpenDrain. The output level is always low.
+func (p OpenDrainPin) Set(low bool) {
+	if low {
+		rp.SIO.GPIO_OE_SET.Set(1 << (p & 31))
+	} else {
+		rp.SIO.GPIO_OE_CLR.Set(1 << (p & 31))
+	}
+}
+
+// Get implements OpenDrain.
+func (p OpenDrainPin) Get() (low bool) {
+	return rp.SIO.GPIO_IN.Get()&(1<<(p&31)) == 0
+}
+
+// String returns the pin number.
+func (p OpenDrainPin) String() string {
+	return "GP" + strconv.Itoa(int(p))
+}

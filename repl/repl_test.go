@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"tinygo.org/x/drivers"
+	"tinygo.org/x/drivers/i2c"
 	"tinygo.org/x/drivers/spi"
 )
 
@@ -193,6 +194,60 @@ func TestParseUint(t *testing.T) {
 		got, err := parseUint(test.s, test.base, test.limit)
 		if got != test.want || (err == nil) != test.ok {
 			t.Errorf("%q: got %d, %v", test.s, got, err)
+		}
+	}
+}
+
+// fakeI2C is a bus with devices at two addresses.
+type fakeI2C struct {
+	log string
+	err error
+}
+
+func (b *fakeI2C) String() string { return "SDA 4" }
+
+func (b *fakeI2C) Transfer(address uint8, prefix, w, r []byte) error {
+	if b.err != nil {
+		return b.err
+	}
+	if address != 0x48 && address != 0x50 {
+		return i2c.ErrNoDevice
+	}
+	b.log += fmt.Sprintf("%x:%x,%x,%d ", address, prefix, w, len(r))
+	for i := range r {
+		r[i] = byte(i + 1)
+	}
+	return nil
+}
+
+func TestI2C(t *testing.T) {
+	const usage = "usage: i2c [<index> scan | read <address> <register> <count> | write <address> <register> <byte>...]\r\n"
+	for _, test := range []struct {
+		in, out, log string
+		err          error
+	}{
+		{in: "i2c", out: "0: SDA 4\r\n"},
+		{in: "i2c 0 scan", out: "48 50 \r\n", log: "48:,,1 50:,,1 "},
+		{in: "i2c 0 scan", out: "broken\r\n", err: errors.New("broken")},
+		{in: "i2c 0 read 48 1 10", out: "01 02 03 04 05 06 07 08 09 0a \r\n", log: "48:01,,10 "},
+		{in: "i2c 0 read 49 1 2", out: "i2c: no device at this address\r\n"},
+		{in: "i2c 0 read 48 1", out: usage},
+		{in: "i2c 0 read 148 1 2", out: usage},
+		{in: "i2c 0 write 48 1 60 a0", log: "48:01,60a0,0 "},
+		{in: "i2c 0 write 48 1", out: usage},
+		{in: "i2c 0 erase 48 1 2", out: usage},
+		{in: "i2c scan", out: usage},
+		{in: "i2c 0", out: usage},
+	} {
+		port := &fakePort{in: []byte(test.in + "\r")}
+		bus := &fakeI2C{err: test.err}
+		r := REPL{Port: port, Commands: []Command{I2C(bus)}}
+		r.Poll()
+		if want := test.in + "\r\n" + test.out + "> "; string(port.out) != want {
+			t.Errorf("%s: output is %q, want %q", test.in, port.out, want)
+		}
+		if bus.log != test.log {
+			t.Errorf("%s: transfers are %q, want %q", test.in, bus.log, test.log)
 		}
 	}
 }

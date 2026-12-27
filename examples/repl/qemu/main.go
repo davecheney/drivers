@@ -4,6 +4,11 @@
 //
 // The LED is a register of the board. The board has no display, so the program
 // simulates one, and the show command prints it. Exit QEMU with Ctrl-A X.
+//
+// The I2C bus is on the Shield1 connector. To connect a temperature sensor at
+// address 0x48, build an ELF file and run it with these QEMU options:
+//
+//	-M mps2-an385 -nographic -kernel qemu.elf -device tmp105,address=0x48,bus=i2c
 package main
 
 import (
@@ -13,6 +18,8 @@ import (
 	"time"
 	"unsafe"
 
+	"tinygo.org/x/drivers/gpio"
+	"tinygo.org/x/drivers/i2c"
 	"tinygo.org/x/drivers/repl"
 	"tinygo.org/x/drivers/spi"
 	"tinygo.org/x/drivers/st7735"
@@ -34,7 +41,33 @@ func (l *led) Set(active bool) {
 // String describes the LED.
 func (l *led) String() string { return "LED0" }
 
+// wire is SCL (1) or SDA (2) of the I2C bus, see hw/i2c/arm_sbcon_i2c.c in QEMU.
+type wire uint32
+
+var shield1 = (*struct {
+	set, clear volatile.Register32
+})(unsafe.Pointer(uintptr(0x4002a000)))
+
+func newWire(w wire) wire {
+	w.Set(false) // the board starts with a low level
+	return w
+}
+
+func (w wire) Set(low bool) {
+	if low {
+		shield1.clear.Set(uint32(w))
+	} else {
+		shield1.set.Set(uint32(w))
+	}
+}
+
+func (w wire) Get() (low bool) { return shield1.set.Get()&uint32(w) == 0 }
+
 var (
+	sda gpio.OpenDrain = newWire(2)
+	scl gpio.OpenDrain = newWire(1)
+	bus i2c.Bus        = i2c.NewBitBang(sda, scl, 100_000)
+
 	led0 = (*led)(unsafe.Pointer(uintptr(0x40028000)))
 
 	screen  = &panel{}
@@ -47,6 +80,7 @@ var (
 		Port: machine.Serial,
 		Commands: []repl.Command{
 			repl.Output(led0),
+			repl.I2C(bus),
 			repl.Display(display),
 			{Name: "show", Usage: "", Run: show},
 		},

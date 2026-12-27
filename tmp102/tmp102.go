@@ -1,71 +1,29 @@
 // Package tmp102 implements a driver for the TMP102 digital temperature sensor.
 //
 // Datasheet: https://download.mikroe.com/documents/datasheets/tmp102-data-sheet.pdf
-
 package tmp102 // import "tinygo.org/x/drivers/tmp102"
 
-import (
-	"tinygo.org/x/drivers"
-	"tinygo.org/x/drivers/internal/legacy"
-)
+import "tinygo.org/x/drivers/i2c"
 
-// Device holds the already configured I2C bus and the address of the sensor.
+// Device is a sensor. It measures continuously and needs no setup.
 type Device struct {
-	bus     drivers.I2C
-	address uint8
+	Conn i2c.Conn // the address is from 0x48 to 0x4B, up to 400 kHz
+
+	buf [2]byte
 }
 
-// Config is the configuration for the TMP102.
-type Config struct {
-	Address uint8
-}
-
-// New creates a new TMP102 connection. The I2C bus must already be configured.
-func New(bus drivers.I2C) Device {
-	return Device{
-		bus: bus,
-	}
-}
-
-// Configure initializes the sensor with the given parameters.
-func (d *Device) Configure(cfg Config) {
-	if cfg.Address == 0 {
-		cfg.Address = Address
-	}
-
-	d.address = cfg.Address
-}
-
-// Connected checks if the config register can be read and that the configuration is correct.
+// Connected reports whether the sensor responds and has its default configuration.
 func (d *Device) Connected() bool {
-	configData := make([]byte, 2)
-	err := legacy.ReadRegister(d.bus, d.address, RegConfiguration, configData)
-	// Check the reset configuration values.
-	if err != nil || configData[0] != 0x60 || configData[1] != 0xA0 {
-		return false
-	}
-	return true
-
+	err := i2c.ReadRegister(&d.Conn, RegConfiguration, d.buf[:])
+	return err == nil && d.buf == [2]byte{0x60, 0xA0}
 }
 
-// Reads the temperature from the sensor and returns it in celsius milli degrees (°C/1000).
-func (d *Device) ReadTemperature() (temperature int32, err error) {
-
-	tmpData := make([]byte, 2)
-
-	err = legacy.ReadRegister(d.bus, d.address, RegTemperature, tmpData)
-
-	if err != nil {
-		return
+// ReadTemperature returns the temperature in thousandths of a degree Celsius.
+func (d *Device) ReadTemperature() (int32, error) {
+	if err := i2c.ReadRegister(&d.Conn, RegTemperature, d.buf[:]); err != nil {
+		return 0, err
 	}
-
-	temperatureSum := int32((int16(tmpData[0])<<8 | int16(tmpData[1])) >> 4)
-
-	if (temperatureSum & int32(1<<11)) == int32(1<<11) {
-		temperatureSum |= int32(0xf800)
-	}
-
-	temperature = temperatureSum * 625
-
-	return temperature / 10, nil
+	// The upper 12 bits are the temperature in units of 0.0625 degrees.
+	raw := int32(int16(uint16(d.buf[0])<<8|uint16(d.buf[1])) >> 4)
+	return raw * 625 / 10, nil
 }

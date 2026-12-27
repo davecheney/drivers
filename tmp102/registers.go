@@ -1,7 +1,7 @@
 package tmp102
 
 const (
-	// Default I2C address
+	// I2C address if ADD0 connects to ground
 	Address = 0x48
 
 	// Temperature register address
