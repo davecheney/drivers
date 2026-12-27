@@ -1,13 +1,13 @@
 # New driver model: GPIO, SPI, REPL and DWC2 USB host
 
-Status: draft 15, 2026-12-27. This is the design for the `ndm` branch.
+Status: draft 16, 2026-12-27. This is the design for the `ndm` branch.
 
 | Package | State |
 |---|---|
 | `gpio` | RP2040 output pins |
 | `repl` | `Output`, `SPI` and `Display` commands |
 | `spi` | RP2040 controller and `Do` |
-| `st7735` | Uses `spi.Conn` and `gpio.Output` |
+| `st7735`, `st7789` | Use `spi.Conn` and `gpio.Output` |
 | `usbhost` | Not started |
 
 ## Goal
@@ -259,7 +259,7 @@ var Display = &st7735.Device{
 - **`spi.Bus` is an interface.** The controller driver for each chip implements it. A bit-banged bus and a fake for tests can implement it too.
 - **The pins are parameters of a helper,** because they are required. In a literal, a missing SDI would silently be pin 0.
 - **`spi.Conn` contains what is specific to one device:** its CS pin and maximum clock speed.
-- **The mode is a property of the device chip.** The device driver passes it to `Do`, and the program cannot set it.
+- **The mode is a property of the device chip.** The device driver passes it to `Do`. A driver has a `Mode` field only if its modules differ, as for `st7789`.
 
 ### Transactions
 
@@ -330,6 +330,17 @@ A CS pin that is a package variable is inactive before `main` runs. So a device 
 - **All methods return the errors of the bus,** except `SetPixel`, because `drivers.Displayer` has no result for it.
 - **The cost is small.** The test pattern uses 8676 bytes of flash at `-opt=z`, against 8112 with the upstream driver and `machine.SPI`.
 - **The scroll methods are not in this version.** The upstream code has a note that they are broken.
+
+### ST7789
+
+`st7789.Device` has the same structure as `st7735.Device`. It also has fields for the frame rate, the vertical sync and the gamma.
+
+- **It sends the same bytes as the upstream driver.** I compared 16 combinations of rotation, size and offset. The one difference is a window command without effect, which the new driver does not send.
+- **`Sync` returns an error if the display does not report its scan line.** The upstream driver does not return in that case, for example if the bus has no SDI wire.
+- **`SetColorFormat` is not in this version.** It prevents correct drawing, and `DeviceOf` selects the format.
+- **`ColumnOffset` and `RowOffset` have no effect with `Rotation0`,** as in the upstream driver. A panel that is not at the start of the memory in that rotation does not display correctly.
+
+`st7735` and `st7789` contain the same code for windows and drawing. A helper for this class of display can replace both copies, after both drivers operate on hardware.
 
 ## REPL
 
@@ -428,7 +439,7 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 1. `gpio` with the RP2040 output pin. This is complete.
 2. `repl` with the `Output` command. This is complete.
 3. `spi` with the RP2040 controller, a fake bus for unit tests, and a REPL command that sends bytes in one transaction.
-4. `st7735`, changed to use `spi.Conn` and `gpio.Output`. This is written and needs the hardware check.
+4. `st7735` and `st7789`, changed to use `spi.Conn` and `gpio.Output`. These are written and need the hardware checks.
 5. USB host, in these steps:
 
 | Step | Work | Result |
@@ -472,6 +483,10 @@ If the USB serial port does not appear, build with `-serial=uart` and use GP0 (T
 | `lcd rotate 1`, then `lcd rect 0 0 20 20 00ff00` | A green square in the top left corner, with the display turned 90 degrees |
 
 If the colors or the edges are not correct, the panel needs other settings. `st7735/README.md` has a table. Record the settings of the panel here.
+
+### ST7789
+
+`examples/st7789` uses the same pins and the same checks as `examples/st7735`, for a 240x240 panel. For a module without a CS pin, remove `CS` and set `Mode` to `spi.Mode3`.
 
 ## Related work
 

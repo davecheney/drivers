@@ -1,59 +1,81 @@
+// This example draws a test pattern, then accepts commands from a serial terminal.
+//
+//	GP17 CS, GP18 SCK, GP19 SDA, GP20 DC, GP21 RESET, GP22 backlight
+//
+// The corners are red (top left), green (top right), blue (bottom left) and white (bottom right).
+// If the colors are not correct, set Invert or SwapRedBlue. If the edges are not correct, set the size and the offsets.
+// Some modules have no CS pin. Remove CS and set Mode to spi.Mode3 for them.
 package main
 
 import (
-	"machine"
-
+	"device/rp"
 	"image/color"
+	"machine"
+	"time"
 
+	"tinygo.org/x/drivers/gpio"
+	"tinygo.org/x/drivers/repl"
+	"tinygo.org/x/drivers/spi"
 	"tinygo.org/x/drivers/st7789"
 )
 
+var (
+	bus spi.Bus = spi.NewPL022(rp.SPI0, 18, 19, spi.NoPin)
+
+	display = &st7789.Device{
+		Conn: spi.Conn{
+			Bus:       bus,
+			CS:        gpio.NewOutput(17, gpio.ActiveLow),
+			Frequency: 8_000_000,
+		},
+		DC:        gpio.NewOutput(20, gpio.ActiveHigh),
+		Reset:     gpio.NewOutput(21, gpio.ActiveLow),
+		Backlight: gpio.NewOutput(22, gpio.ActiveHigh),
+		Width:     240,
+		Height:    240,
+		RowOffset: 80,
+	}
+
+	console = &repl.REPL{
+		Port: machine.Serial,
+		Commands: []repl.Command{
+			repl.Display("lcd", display),
+		},
+	}
+)
+
 func main() {
+	err := display.Start()
+	if err == nil {
+		err = drawPattern()
+	}
+	if err != nil {
+		println(err.Error())
+	}
+	for {
+		console.Poll()
+		time.Sleep(time.Millisecond)
+	}
+}
 
-	// Example configuration for Adafruit Clue
-	// machine.SPI1.Configure(machine.SPIConfig{
-	//	Frequency: 8000000,
-	//	SCK:       machine.TFT_SCK,
-	//	SDO:       machine.TFT_SDO,
-	//	SDI:       machine.TFT_SDO,
-	//	Mode:      0,
-	// })
-	// display := st7789.New(machine.SPI1,
-	//	machine.TFT_RESET,
-	//	machine.TFT_DC,
-	//	machine.TFT_CS,
-	//	machine.TFT_LITE)
-
-	machine.SPI0.Configure(machine.SPIConfig{
-		Frequency: 8000000,
-		Mode:      0,
-	})
-	display := st7789.New(machine.SPI0,
-		machine.P6, // TFT_RESET
-		machine.P7, // TFT_DC
-		machine.P8, // TFT_CS
-		machine.P9) // TFT_LITE
-
-	display.Configure(st7789.Config{
-		Rotation:   st7789.NO_ROTATION,
-		RowOffset:  80,
-		FrameRate:  st7789.FRAMERATE_111,
-		VSyncLines: st7789.MAX_VSYNC_SCANLINES,
-	})
-
-	width, height := display.Size()
-
-	white := color.RGBA{255, 255, 255, 255}
-	red := color.RGBA{255, 0, 0, 255}
-	blue := color.RGBA{0, 0, 255, 255}
-	green := color.RGBA{0, 255, 0, 255}
-	black := color.RGBA{0, 0, 0, 255}
-
-	display.FillScreen(black)
-
-	display.FillRectangle(0, 0, width/2, height/2, white)
-	display.FillRectangle(width/2, 0, width/2, height/2, red)
-	display.FillRectangle(0, height/2, width/2, height/2, green)
-	display.FillRectangle(width/2, height/2, width/2, height/2, blue)
-	display.FillRectangle(width/4, height/4, width/2, height/2, black)
+func drawPattern() error {
+	w, h := display.Size()
+	if err := display.FillScreen(color.RGBA{A: 255}); err != nil {
+		return err
+	}
+	const size = 40
+	for _, r := range [...]struct {
+		x, y int16
+		c    color.RGBA
+	}{
+		{0, 0, color.RGBA{R: 255, A: 255}},
+		{w - size, 0, color.RGBA{G: 255, A: 255}},
+		{0, h - size, color.RGBA{B: 255, A: 255}},
+		{w - size, h - size, color.RGBA{R: 255, G: 255, B: 255, A: 255}},
+	} {
+		if err := display.FillRectangle(r.x, r.y, size, size, r.c); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -1,6 +1,7 @@
 package st7789
 
-import "tinygo.org/x/drivers"
+// FrameRate is the frame rate of the display.
+type FrameRate uint8
 
 // Registers
 const (
@@ -54,15 +55,6 @@ const (
 	GSCAN      = 0x45
 	VSCRDEF    = 0x33
 	VSCRSADD   = 0x37
-
-	ColorRGB444 ColorFormat = 0b011
-	ColorRGB565 ColorFormat = 0b101
-	ColorRGB666 ColorFormat = 0b111
-
-	NO_ROTATION  = drivers.Rotation0
-	ROTATION_90  = drivers.Rotation90 // 90 degrees clock-wise rotation
-	ROTATION_180 = drivers.Rotation180
-	ROTATION_270 = drivers.Rotation270
 
 	// Allowable frame rate codes for FRCTRL2 (Identifier is in Hz)
 	FRAMERATE_111 FrameRate = 0x01

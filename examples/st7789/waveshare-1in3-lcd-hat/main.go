@@ -47,26 +47,41 @@
 package main
 
 import (
+	"device/rp"
 	"image/color"
 	"machine"
 	"time"
 
 	"tinygo.org/x/drivers"
+	"tinygo.org/x/drivers/gpio"
+	"tinygo.org/x/drivers/spi"
 	"tinygo.org/x/drivers/st7789"
 	"tinygo.org/x/tinyfont"
 	"tinygo.org/x/tinyfont/proggy"
 )
 
 const (
-	lcdRST = machine.GPIO27
-	lcdDC  = machine.GPIO25
-	lcdCS  = machine.GPIO8
-	lcdBL  = machine.GPIO24
-
 	pollInterval = 10 * time.Millisecond
 	cursorSize   = 6
 	cursorStep   = 2
 )
+
+// The HAT has no MISO line.
+var bus spi.Bus = spi.NewPL022(rp.SPI1, 10, 11, spi.NoPin)
+
+var display = &st7789.Device{
+	Conn: spi.Conn{
+		Bus:       bus,
+		CS:        gpio.NewOutput(8, gpio.ActiveLow),
+		Frequency: 40_000_000,
+	},
+	DC:        gpio.NewOutput(25, gpio.ActiveHigh),
+	Reset:     gpio.NewOutput(27, gpio.ActiveLow),
+	Backlight: gpio.NewOutput(24, gpio.ActiveHigh),
+	Width:     240,
+	Height:    240,
+	Rotation:  drivers.Rotation90,
+}
 
 var (
 	black  = color.RGBA{0, 0, 0, 255}
@@ -110,47 +125,31 @@ var (
 )
 
 func main() {
-	// The HAT has no MISO line. SDI must be NoPin, because the zero value is
-	// GPIO0 and SPI1 cannot use GPIO0.
-	err := machine.SPI1.Configure(machine.SPIConfig{
-		Frequency: 40_000_000,
-		SCK:       machine.SPI1_SCK_PIN,
-		SDO:       machine.SPI1_SDO_PIN,
-		SDI:       machine.NoPin,
-		Mode:      0,
-	})
-	if err != nil {
+	if err := display.Start(); err != nil {
 		for {
-			println("SPI1 configure:", err.Error())
+			println("display:", err.Error())
 			time.Sleep(time.Second)
 		}
 	}
-
-	display := st7789.New(machine.SPI1, lcdRST, lcdDC, lcdCS, lcdBL)
-	display.Configure(st7789.Config{
-		Width:    240,
-		Height:   240,
-		Rotation: drivers.Rotation90,
-	})
 
 	for _, in := range inputs {
 		in.pin.Configure(machine.PinConfig{Mode: machine.PinInputPullup})
 	}
 
 	display.FillScreen(black)
-	drawFrame(&display, area, grey)
+	drawFrame(display, area, grey)
 	for _, in := range inputs {
-		drawInput(&display, in)
+		drawInput(display, in)
 	}
 
 	cx, cy := centre()
-	drawCursor(&display, cx, cy, white)
+	drawCursor(display, cx, cy, white)
 
 	for {
 		for _, in := range inputs {
 			if d := in.pressed(); d != in.down {
 				in.down = d
-				drawInput(&display, in)
+				drawInput(display, in)
 			}
 		}
 
@@ -174,9 +173,9 @@ func main() {
 		ny = clamp(ny, area.y+1, area.y+area.h-1-cursorSize)
 
 		if nx != cx || ny != cy {
-			drawCursor(&display, cx, cy, black)
+			drawCursor(display, cx, cy, black)
 			cx, cy = nx, ny
-			drawCursor(&display, cx, cy, white)
+			drawCursor(display, cx, cy, white)
 		}
 
 		time.Sleep(pollInterval)
