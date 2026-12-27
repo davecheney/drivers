@@ -4,6 +4,7 @@ package sdhcd
 
 import (
 	"device/bcm"
+	"encoding/binary"
 	"runtime/volatile"
 	"time"
 	"unsafe"
@@ -25,11 +26,12 @@ func NewSDHCI() *SDHCI {
 
 // Registers and their bits, from include/sdhci.h in U-Boot. The controller accepts only accesses of 32 bits.
 type sdhciRegisters struct {
-	_               [2]uint32
+	_               uint32
+	block           volatile.Register32 // 0x04, size and count
 	argument        volatile.Register32 // 0x08
 	command         volatile.Register32 // 0x0c, and the transfer mode
 	reply           [4]volatile.Register32
-	_               uint32
+	data            volatile.Register32 // 0x20
 	state           volatile.Register32 // 0x24
 	bus             volatile.Register32 // 0x28, host and power control
 	control         volatile.Register32 // 0x2c, clock, timeout and reset
@@ -39,12 +41,20 @@ type sdhciRegisters struct {
 }
 
 const (
+	blockCount = 16
+
+	transferCount     = 1 << 1
+	transferRead      = 1 << 4
+	transferMulti     = 1 << 5
 	commandShort      = 2 << 16
 	commandCheckCRC   = 1 << 19
 	commandCheckIndex = 1 << 20
+	commandData       = 1 << 21
 	commandIndex      = 24
 
-	stateBusy = 1<<0 | 1<<1 // command and data
+	stateBusy     = 1<<0 | 1<<1 // command and data
+	stateCanWrite = 1 << 10
+	stateCanRead  = 1 << 11
 
 	bus4Wires = 1 << 1
 	busPower  = 0xf << 8 // 3.3 V, on
@@ -52,19 +62,23 @@ const (
 	clockEnable   = 1 << 0
 	clockStable   = 1 << 1
 	clockToDevice = 1 << 2
+	dataTimeout   = 0xe << 16
 	resetAll      = 1 << 24
 	resetCommand  = 1 << 25
 	resetData     = 1 << 26
 
 	interruptReply   = 1 << 0
+	interruptDataEnd = 1 << 1
 	interruptError   = 1 << 15
-	interruptTimeout = 1 << 16
-	interruptCommand = interruptReply | 0xf<<16
+	interruptTimeout = 1<<16 | 1<<20 // command and data
+	interruptAll     = interruptReply | interruptDataEnd | 0x7f<<16
 )
 
 // Two writes that are less than two SD clocks apart can cause the loss of the second one,
 // drivers/mmc/bcm2835_sdhci.c in U-Boot. This is for 400 kHz.
 const writeInterval = 6 * time.Microsecond
+
+const timeout = time.Second
 
 func (c *SDHCI) write(r *volatile.Register32, value uint32) {
 	for time.Since(c.last) < writeInterval {
@@ -92,7 +106,7 @@ func (c *SDHCI) Start() error {
 	}
 	c.write(&r.bus, busPower)
 	c.write(&r.signalEnable, 0)
-	c.write(&r.interruptEnable, interruptCommand)
+	c.write(&r.interruptEnable, interruptAll)
 	return nil
 }
 
@@ -127,10 +141,10 @@ func (c *SDHCI) reset(what uint32) error {
 	return c.wait(r, what, 0)
 }
 
-// wait waits up to 100 ms for a value of the bits in mask.
+// wait waits up to 1 second for a value of the bits in mask.
 func (c *SDHCI) wait(r *volatile.Register32, mask, value uint32) error {
 	for start := time.Now(); r.Get()&mask != value; {
-		if time.Since(start) > 100*time.Millisecond {
+		if time.Since(start) > timeout {
 			return errController
 		}
 	}
@@ -158,7 +172,7 @@ func (c *SDHCI) SetBus(frequency uint32, width uint8) error {
 	c.write(&r.control, 0) // the clock must be off for a change
 	c.write(&r.bus, bus)
 	// The high two bits of the divider are below its low 8 bits.
-	control := half&0xff<<8 | half>>8<<6 | clockEnable
+	control := half&0xff<<8 | half>>8<<6 | clockEnable | dataTimeout
 	c.write(&r.control, control)
 	if err := c.wait(&r.control, clockStable, clockStable); err != nil {
 		return err
@@ -177,24 +191,70 @@ func (c *SDHCI) Send(command *Command) error {
 	if !command.NoCRC {
 		value |= commandCheckCRC | commandCheckIndex
 	}
+	if len(command.Data) > 0 {
+		blocks := uint32(len(command.Data)) / uint32(command.BlockSize)
+		value |= commandData | transferCount
+		if blocks > 1 {
+			value |= transferMulti
+		}
+		if !command.Write {
+			value |= transferRead
+		}
+		c.write(&r.block, blocks<<blockCount|uint32(command.BlockSize))
+	}
 	c.write(&r.interrupts, r.interrupts.Get())
 	c.write(&r.argument, command.Argument)
 	c.write(&r.command, value)
 
+	if err := c.waitTransfer(&r.interrupts, interruptReply); err != nil {
+		return err
+	}
+	command.Reply = r.reply[0].Get()
+	if len(command.Data) == 0 {
+		return nil
+	}
+	for data := command.Data; len(data) > 0; data = data[command.BlockSize:] {
+		if err := c.moveBlock(data[:command.BlockSize], command.Write); err != nil {
+			return err
+		}
+	}
+	return c.waitTransfer(&r.interrupts, interruptDataEnd)
+}
+
+func (c *SDHCI) moveBlock(block []byte, write bool) error {
+	r := c.regs
+	ready := uint32(stateCanRead)
+	if write {
+		ready = stateCanWrite
+	}
+	if err := c.waitTransfer(&r.state, ready); err != nil {
+		return err
+	}
+	for ; len(block) >= 4; block = block[4:] {
+		if write {
+			r.data.Set(binary.LittleEndian.Uint32(block))
+		} else {
+			binary.LittleEndian.PutUint32(block, r.data.Get())
+		}
+	}
+	return nil
+}
+
+// waitTransfer waits for one of the bits in mask. If there is an error, it stops the command.
+func (c *SDHCI) waitTransfer(r *volatile.Register32, mask uint32) error {
 	var status uint32
 	for start := time.Now(); ; {
-		status = r.interrupts.Get()
-		if status&(interruptReply|interruptError) != 0 {
+		status = c.regs.interrupts.Get()
+		if status&interruptError != 0 {
 			break
 		}
-		if time.Since(start) > 100*time.Millisecond {
+		if r.Get()&mask != 0 {
+			return nil
+		}
+		if time.Since(start) > timeout {
 			c.reset(resetCommand | resetData)
 			return errController
 		}
-	}
-	if status&interruptError == 0 {
-		command.Reply = r.reply[0].Get()
-		return nil
 	}
 	if err := c.reset(resetCommand | resetData); err != nil {
 		return err

@@ -11,7 +11,7 @@ type Controller interface {
 	// SetBus selects the number of data wires, 1 or 4, and the highest frequency that is not more than the request.
 	SetBus(frequency uint32, width uint8) error
 
-	// Send sends a command and receives its reply. It returns ErrTimeout if there is no reply.
+	// Send sends a command, receives its reply and moves its data. It returns ErrTimeout if there is no reply.
 	Send(c *Command) error
 }
 
@@ -21,11 +21,15 @@ type Command struct {
 	Argument uint32
 	NoCRC    bool // the reply has no index and no CRC, for example the reply to CMD5
 	Reply    uint32
+
+	Data      []byte // a number of blocks, or nil
+	BlockSize uint16 // a multiple of 4
+	Write     bool   // the data goes to the device
 }
 
 var (
 	ErrTimeout = errors.New("sd: no reply")
-	ErrCRC     = errors.New("sd: reply is not correct")
+	ErrCRC     = errors.New("sd: reply or data is not correct")
 
 	errController = errors.New("sd: controller does not respond")
 	errBus        = errors.New("sd: controller does not support the frequency or the width")
