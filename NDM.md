@@ -750,7 +750,7 @@ err = HDMI.Start(framebuffer.Mode1280x720)
 
 ### Later
 
-- **Fill, copy and scroll,** when a program needs them.
+- **Fill and copy,** when a program needs them. `console` has its own scroll.
 - **Two buffers.** A program that draws during a refresh can show parts of two frames. The Pi can show either half of a buffer with twice the height. This needs an operation of the driver, so it needs an interface or a field in `Buffer`.
 - **A `drivers.Displayer` for the font packages.** It is a type that contains a `Buffer`.
 
@@ -764,6 +764,33 @@ err = HDMI.Start(framebuffer.Mode1280x720)
 
 - **Host tests** check the message to the firmware, and refuse incorrect replies.
 - **QEMU's `raspi1ap` machine** supports the mailbox message. A screenshot shows the result. QEMU has no caches, so it cannot find a missing `Flush`.
+
+## Console
+
+`console` shows text on a framebuffer. It is a device that takes a `Buffer`, as an SPI display takes a `spi.Conn`.
+
+```go
+fb, err := framebuffer.OpenLCDC[uint16](mode)
+...
+screen := console.New(fb, &freemono.Bold9pt7b, white, black)
+screen.Write([]byte("hello\n"))
+```
+
+- **It is an `io.Writer`.** A REPL or any other program can print to it.
+- **It works with each framebuffer driver,** because it uses only `Buffer` and `Flush`.
+- **The program selects the font.** It can be any font of `tinyfont` in which all characters have the same width, for example the fonts in `freemono` and `proggy`.
+- **`New` draws each character one time, into a table of bits.** `Write` does not use the font, and does not allocate. FreeMono Bold 9pt uses 7 KB.
+- **`Write` understands `\n`, `\r`, `\b` and `\t`.** `\n` also returns to the first column. A character that is not in ASCII is a question mark.
+- **It scrolls by a copy of all rows.** The controllers can move the start of the picture, but `Buffer` has no operation for that.
+
+`framebuffer.EDIDMode` returns the best mode of a monitor from its EDID. A mode of a different size is not sharp, because the monitor scales it.
+
+`examples/console` shows a REPL on the monitor of a BeagleBone Black and on its serial port. The input comes from the serial port. A USB keyboard needs a USB host driver for the AM335x.
+
+### Not solved
+
+1. **ANSI escape sequences.** The console ignores the escape character and shows the characters after it.
+2. **Characters that are not in ASCII.** `tinyfont` has fonts that contain them.
 
 ## REPL
 
@@ -873,6 +900,8 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 | `usbhost`, `dwc2.go` | The controller driver | BCM2835, BCM2836, BCM2837 |
 | `usbhid`, `usbmsc` | The class drivers | all |
 | `framebuffer` | `Buffer`, `Flush`, and one file for each controller | BCM2835, BCM2836, BCM2837, BCM2711 |
+| `console` | Text on a `Buffer`, with a font from `tinyfont` | all |
+| `examples/console` | A REPL on a monitor | `beaglebone-black` |
 | `examples/gpio` | Blink | `pico` |
 | `examples/lorenz` | The Lorenz attractor | `examples/lorenz/microview.json`, on the MicroView |
 | `examples/usbhost` | Prints keys, mouse motion and the start of a disk | the four boards |

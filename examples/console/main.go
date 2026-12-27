@@ -1,0 +1,74 @@
+//go:build beaglebone_black
+
+// This example shows a REPL on an HDMI monitor and on the serial port of a BeagleBone Black.
+// The input comes from the serial port.
+package main
+
+import (
+	"machine"
+	"time"
+
+	"tinygo.org/x/drivers/console"
+	"tinygo.org/x/drivers/framebuffer"
+	"tinygo.org/x/drivers/gpio"
+	"tinygo.org/x/drivers/i2c"
+	"tinygo.org/x/drivers/repl"
+	"tinygo.org/x/drivers/tda19988"
+	"tinygo.org/x/tinyfont/freemono"
+)
+
+var (
+	i2c0 = i2c.NewAM335x(0, 400_000)
+	hdmi = &tda19988.Device{Bus: i2c0}
+)
+
+// both writes to the screen and to the serial port.
+type both struct {
+	repl.Port
+	screen *console.Device[uint16]
+}
+
+func (b both) Write(p []byte) (int, error) {
+	b.screen.Write(p)
+	return b.Port.Write(p)
+}
+
+func main() {
+	screen, err := open()
+	if err != nil {
+		println(err.Error())
+		return
+	}
+	columns, rows := screen.Size()
+	println("console", columns, "x", rows)
+	port := both{machine.Serial, screen}
+	port.Write([]byte("BeagleBone Black\r\n> "))
+	console := &repl.REPL{
+		Port: port,
+		Commands: []repl.Command{
+			repl.GPIO(gpio.New(0), gpio.New(1), gpio.New(2), gpio.New(3)),
+			repl.I2C(i2c0),
+		},
+	}
+	for {
+		console.Poll()
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func open() (*console.Device[uint16], error) {
+	mode := framebuffer.Mode1280x720
+	var edid [128]byte
+	if err := hdmi.EDID(&edid); err == nil {
+		if best, err := framebuffer.EDIDMode(&edid); err == nil {
+			mode = best
+		}
+	}
+	println("mode", mode.Width, mode.Height, mode.Clock, "x", mode.FrontX, mode.SyncX, mode.BackX, "y", mode.FrontY, mode.SyncY, mode.BackY, "low", mode.SyncLow)
+	fb, err := framebuffer.OpenLCDC[uint16](mode)
+	if err != nil {
+		return nil, err
+	}
+	const white, black = 0xffff, 0x0000
+	return console.New(fb, &freemono.Bold9pt7b, white, black), hdmi.Start(mode)
+}
