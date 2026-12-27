@@ -1,6 +1,6 @@
 # New driver model: GPIO, SPI, I2C, REPL and DWC2 USB host
 
-Status: draft 19, 2026-12-27. This is the design for the `ndm` branch.
+Status: draft 20, 2026-12-27. This is the design for the `ndm` branch.
 
 | Package | State |
 |---|---|
@@ -11,7 +11,9 @@ Status: draft 19, 2026-12-27. This is the design for the `ndm` branch.
 | `st7735`, `st7789` | Use `spi.Conn` and `gpio.Output` |
 | `tmp102` | Uses `i2c.Conn` |
 | `ssd1306` | Uses `i2c.Conn` or `spi.Conn` |
-| `usbhost` | Not started |
+| `dma` | Buffers for the BCM283x |
+| `usbhost` | Hubs, and the DWC2 controller without split transactions |
+| `usbhid`, `usbmsc` | Keyboard, mouse and disk |
 
 ## Goal
 
@@ -38,6 +40,15 @@ The GPIO, SPI and I2C parts use the RP2040.
 
 Everything else is out of scope: framebuffers, other USB controllers, other boards, and Ethernet.
 
+## Package rule
+
+**A package is a class of device, as a uclass in U-Boot.** For example, `gpio`, `spi`, `i2c` and `usbhost`.
+
+- **The package has the interface of the class and its helpers.** These are available for all targets.
+- **Each other file is a driver for that class.** For example, `usbhost/dwc2.go` contains `usbhost.NewDWC2`, and `spi/pl022.go` contains `spi.NewPL022`.
+- **Build tags select the drivers.** `usbhost.NewDWC2` is available only for a chip that has this controller.
+- **The names of the USB packages start with `usb`.** So `usbmsc.Disk` is clear without its import path.
+
 ## Constraints
 
 These apply to the USB host targets.
@@ -50,22 +61,22 @@ These apply to the USB host targets.
 
 There are three layers. Each one uses the layer below it through an interface.
 
-| Layer | Contents |
-|---|---|
-| Class drivers | Hub, keyboard, mouse, disk |
-| `Host` | Enumeration, addresses, descriptor parsing |
-| `Controller` | DWC2 |
+| Layer | Contents | Package |
+|---|---|---|
+| Class drivers | Keyboard, mouse, disk | `usbhid`, `usbmsc` |
+| `Host` | Enumeration, addresses, descriptors, hubs | `usbhost` |
+| `Controller` | DWC2 | `usbhost`, `dwc2.go` |
 
 The program declares them as package variables. There is no registry and no lookup by name.
 
 ```go
 var (
-	DWC   = &DWC2{}
-	Keys  = &Keyboard{}
-	Stick = &Disk{}
-	USB   = &Host{
-		Controller: DWC,
-		Drivers:    []Driver{Hub{}, Keys, Stick},
+	keyboard = &usbhid.Keyboard{}
+	disk     = &usbmsc.Disk{}
+
+	usb = &usbhost.Host{
+		Controller: usbhost.NewDWC2(),
+		Drivers:    []usbhost.Driver{keyboard, disk},
 	}
 )
 ```
@@ -82,7 +93,7 @@ A program constructs a device with a struct literal, or with a helper that retur
 - **An optional value is an exported field.** Its zero value is a documented default.
 - **State is in fields that are not exported.** Their zero value is correct.
 
-`DWC2` has no required values. Each supported chip has one controller, at an address that the build tags select. So `&DWC2{}` is complete.
+`NewDWC2` has no parameters. Each supported chip has one controller, at an address that the build tags select.
 
 ### Start
 
@@ -92,20 +103,23 @@ A device has a `Start` method only if its setup waits, transfers data or can fai
 
 ```go
 func main() {
-	if err := USB.Start(); err != nil {
+	if err := usb.Start(); err != nil {
 		println(err.Error())
 		return
 	}
 	for {
-		USB.Poll()
-		// use Keys and Stick
+		if err := usb.Poll(); err != nil {
+			println(err.Error())
+		}
+		// use keyboard and disk
 	}
 }
 ```
 
 - **`Start` is in the `Controller` interface,** because it is the same for each driver. `Host.Start` starts its controller, so the program cannot start them in the wrong order.
-- **`Host.Start` does not enumerate.** `Poll` checks the port, and enumerates a device when it finds one.
-- **The program does not start a USB device,** because a person can plug it in at any time. `Host` calls `Attach` and `Detach` instead. `Keys` is fully configured without a keyboard. It has no device until `Attach`.
+- **`Host.Start` does not enumerate.** `Poll` checks the ports, and enumerates a device when it finds one. This takes more than 100 ms.
+- **The program does not start a USB device,** because a person can plug it in at any time. `Host` calls `Attach` and `Detach` instead. `keyboard` is fully configured without a keyboard. It has no device until `Attach`.
+- **`Poll` returns the error of a device that does not attach.** It tries each device two times, and then again only after a person connects it again.
 
 ### Controller
 
@@ -120,13 +134,10 @@ type Controller interface {
 ```
 
 - `Transfer` on a bulk endpoint waits for completion, with a timeout.
-- `Transfer` on an interrupt endpoint returns `ErrNAK` immediately if the device has no data.
+- `Transfer` on an interrupt endpoint has one packet, and returns `ErrNAK` immediately if the device has no data.
 - `Device` contains its parent hub and port, because split transactions need them.
 
-DWC2 is the only hardware driver for now. The interface has two other uses:
-
-- **A fake controller** that replays a recorded device. `Host` and the class drivers can then have unit tests on the development machine.
-- **A wrapper** that logs each transfer.
+`internal/usbtest` has a simulated controller, hubs and devices. The tests of `usbhost`, `usbhid` and `usbmsc` use it.
 
 ### Class drivers
 
@@ -143,22 +154,42 @@ A person plugs in devices, so some matching happens at run time. `Host` offers e
 
 `Match` and `Attach` are separate, so "not my device" is different from "my device, but it failed". When a device is unplugged, `Host` calls `Detach`. For a hub, it detaches the devices below the hub first. A driver with no device returns an error from its methods.
 
-Each driver value handles one device. A program that supports two keyboards lists two `Keyboard` values.
+Each driver value handles one device. A program that supports two keyboards lists two `Keyboard` values. `Host` records which driver has a device, so a driver does not check this.
 
-`Host.Poll` calls `Poll` on each driver. The program calls it from its main loop.
+**`Host` operates the hubs itself.** A program does not list them, so it does not need to know how many hubs there are.
 
 | Driver | Protocol | API for programs |
 |---|---|---|
-| Hub | Hub class | none, it enumerates its ports |
-| Keyboard | HID boot | Key events |
-| Mouse | HID boot | Motion and buttons |
-| Disk | Bulk-only, SCSI | Block reads and writes, for use with a filesystem |
+| `usbhid.Keyboard` | HID boot | `Read` returns the next key event |
+| `usbhid.Mouse` | HID boot | `Read` returns the motion and the buttons |
+| `usbmsc.Disk` | Bulk-only, SCSI | `Size`, `ReadBlocks` and `WriteBlocks` |
+
+### DMA buffers
+
+The DWC2 has its own DMA engine, so it does not use a DMA channel of the chip. It needs memory that it can share with the program.
+
+```go
+func NewBuffer(size int) *Buffer
+
+func (b *Buffer) Bytes() []byte
+func (b *Buffer) Address() uint32
+func (b *Buffer) Flush(n int)
+func (b *Buffer) Invalidate(n int)
+```
+
+- **The buffer contains only whole cache lines.** Otherwise, `Invalidate` can remove data of other variables from the cache.
+- **`Address` returns the address on the bus of the device.** It is different from the address in the program on the BCM283x.
+- **DMA channels are not in this package yet.** They will come with the first driver that needs one, for example SPI.
 
 ### DWC2 driver
 
-The driver uses one host channel, DMA to an aligned buffer, and no interrupts. U-Boot has the same design in `drivers/usb/host/dwc2.c`.
+The driver uses one host channel, one `dma.Buffer` and no interrupts. U-Boot has the same design in `drivers/usb/host/dwc2.c`. It copies the data, so a program can use any slice.
+
+`GAHBCFG` has the value of the Linux driver for this chip. Its bit 4 makes the controller wait until its data is in memory. U-Boot does not set this bit.
 
 **Split transactions are the difficult part.** The hub on the Pi 1B, 2B and 3B is high-speed, and most keyboards and mice are low-speed or full-speed. The hub translates between them, and the driver must start and complete each transfer in the correct frames while it polls. High-speed disks do not need this. The Zero W does not need it for a device directly in its port.
+
+The driver does not have them yet. A device that needs them does not attach, and `Poll` returns an error with this reason.
 
 ## GPIO pin
 
@@ -463,6 +494,7 @@ var Console = &repl.REPL{
 - **A command without arguments prints the list,** with the pins of each device.
 - **The index is always necessary,** also with one device. Without this rule, `spi 0 2a` has two meanings.
 - **For `spi`, the index selects a device and not a bus,** because a transfer needs a CS pin and a speed. `spi 0 m3 9f` uses mode 3.
+- **For `usb`, the index selects a host.** `usb 0 tree` prints its devices.
 - **For `i2c`, the index selects a bus,** and the person types the address. The scan needs this. It reads one byte from each address, because a write can change a device.
 - **A command is for devices that the program declares.** A person cannot select a pin number at the prompt, so a typing error cannot operate an unknown pin.
 - **A command uses the same interface as a program.** `repl.Output` accepts any `gpio.Output`. A new chip needs no new command.
@@ -483,29 +515,21 @@ I measured the first version, with line editing, usage messages and the `Output`
 - **The REPL does not change the cost of the pins.** `LED.Set(true)` is one store in both programs, also when a command uses the same pin.
 - **The REPL adds 6388 bytes of flash.** This is acceptable for experiments, and a program without a REPL has no cost.
 
-## USB prototype
+## USB tests in QEMU
 
-A prototype of 519 lines ran on QEMU's `raspi1ap` machine. It is not on this branch.
+`examples/usbhost` and a disk test ran on QEMU's `raspi1ap` machine.
 
 | Test | Result |
 |---|---|
-| Hub with a keyboard and a disk | All three attach |
-| Keyboard or disk directly in the port | Works |
-| Nothing in the port | No error |
-| Type `a`, `b`, Shift+`c` | Correct key codes and modifier |
-| Read 16 blocks | Checksum matches the image |
-| Write one block | The data is in the image |
+| Keyboard, mouse or disk directly in the port | Works |
+| Hub with a keyboard, a mouse and a disk | All attach |
+| Disk behind two hubs | Works |
+| Remove a keyboard, and connect one to another port | The free driver receives it |
+| Remove the hub | All drivers detach |
+| Read 299 blocks, write 300 blocks | The checksums match the image |
 
-It needed no change to the TinyGo packages.
+QEMU does not do the setup that U-Boot does, so its TinyGo source has a small patch for the stack pointer and the UART. QEMU has no caches and no high-speed hub.
 
-Missing from the prototype:
-
-- Split transactions
-- Cache maintenance
-- The mouse driver
-- `Detach`, and devices that a person plugs in later. The prototype enumerates once, in `Host.Start`
-
-QEMU does not model caches, so it cannot show a cache error.
 ## Where the code lives
 
 All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `ndm`, for new driver model. The fork retains the module path, so its packages can use the other drivers.
@@ -519,10 +543,12 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 | `repl` | `REPL`, `Command`, and one function for each class of device | all |
 | `i2c` | `Bus`, `Conn`, the bus in software, and one file for each controller | RP2040 first |
 | `st7735`, `st7789`, `tmp102`, `ssd1306` | The existing drivers, changed to use a `Conn` | all |
-| `usbhost` | Interfaces, `Host`, class drivers, fake controller | all |
-| `usbhost/dwc2` | The controller driver | BCM2835, BCM2836, BCM2837 |
+| `dma` | `Buffer`, and one file for each chip family | BCM2835, BCM2836, BCM2837 |
+| `usbhost` | Interfaces and `Host` | all |
+| `usbhost`, `dwc2.go` | The controller driver | BCM2835, BCM2836, BCM2837 |
+| `usbhid`, `usbmsc` | The class drivers | all |
 | `examples/gpio` | Blink | `pico` |
-| `examples/usbhost` | A device tree and a small program | the four boards |
+| `examples/usbhost` | Prints keys, mouse motion and the start of a disk | the four boards |
 
 - **`gpio` is the first package.** It receives a new chip family or a new feature only when another driver in the fork needs it.
 - **`gpio` uses only `device/...`.** `spi` and `i2c` also call `machine.CPUFrequency`. None of them needs a change to TinyGo.
@@ -541,8 +567,8 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 
 | Step | Work | Result |
 |---|---|---|
-| 1 | `usbhost`, with attach and removal in `Poll`, the fake controller and unit tests | Tests pass without hardware |
-| 2 | `dwc2`, with cache maintenance | Keyboard, mouse and disk on the Zero W. High-speed disks on the Pi 1B, 2B and 3B |
+| 1 | `usbhost`, with attach and removal in `Poll`, the fake controller and unit tests | Complete |
+| 2 | `dwc2.go`, with cache maintenance. This is written and needs the hardware checks | Keyboard, mouse and disk on the Zero W. High-speed disks on the Pi 1B, 2B and 3B |
 | 3 | Split transactions | Keyboard and mouse on the Pi 1B, 2B and 3B |
 
 ## Hardware checks
@@ -608,6 +634,21 @@ If the colors or the edges are not correct, the panel needs other settings. `st7
 
 A 128x64 SPI module on a `pico` needs one more check, because of the note in the upstream driver. The picture must be correct after 128 frames.
 
+### USB host
+
+`examples/usbhost` starts from U-Boot, with `bootelf`.
+
+| Board | Connect | Expected result |
+|---|---|---|
+| Zero W | A keyboard | Each key prints two lines, for pressed and released |
+| Zero W | A mouse | Lines with the motion and the buttons |
+| all | A USB 2.0 disk | The number of blocks, and the first 16 bytes. |
+| all | Remove the disk and connect it again | The same lines again |
+| 1B, 2B, 3B | Nothing | `usb 0 tree` prints the hub and the Ethernet device |
+| 1B, 2B, 3B | A keyboard | An error about a slow device behind a high-speed hub |
+
+**The disk test is also the check of the cache maintenance.** If the bytes are different after each start, it is not correct.
+
 ## Related work
 
 - **#4038** requests USB host support in TinyGo.
@@ -615,5 +656,4 @@ A 128x64 SPI module on a `pico` needs one more check, because of the note in the
 ## Open questions
 
 1. Is one device for each driver value acceptable?
-2. Should `Host` contain the hub code? With one device for each value, a program must otherwise list one `Hub` for the hub on the board and one for each external hub.
-3. Is `Start` the right name? 39 `Device` types in `x/drivers` have a `Configure` method with no parameters, which does the same job.
+2. Is `Start` the right name? 39 `Device` types in `x/drivers` have a `Configure` method with no parameters, which does the same job.
