@@ -49,6 +49,12 @@ func TestOutputOneStore(t *testing.T) {
 			[]string{"store volatile i32 131072, ptr inttoptr (i32 1208271248 to ptr)"}, // CLEARDATAOUT
 		},
 		{
+			"xiao-esp32c3",
+			"./testdata/bank",
+			[]string{"store volatile i32 8192, ptr inttoptr (i32 1610629128 to ptr)"},   // OUT_W1TS
+			[]string{"store volatile i32 131072, ptr inttoptr (i32 1610629132 to ptr)"}, // OUT_W1TC
+		},
+		{
 			"arduino",
 			"./testdata/output",
 			[]string{"load volatile i8, ptr inttoptr (i16 40 to ptr)", "or i8 %0, 32", "store volatile i8 %1, ptr inttoptr (i16 40 to ptr)"},  // PORTC

@@ -264,6 +264,7 @@ var (
 - **`New` returns the bank of the chip.** `Output` and `Input` configure a pin and return it.
 - **`State` reads the function and the level of a pin,** and does not change the pin. The REPL uses it to show all the pins.
 - **The AM335x has four banks of 32 pins.** `New(1)` returns bank 1, and its pin 21 is GPIO1_21 in the documents of the chip.
+- **The ESP32-C3 has one bank of 22 pins.** `State` shows the pins of the flash and the USB port as pins of another device.
 - **The Raspberry Pi 3B has two banks.** `NewFirmware` returns the second one. Its 8 lines are on a chip that only the firmware can use, so each operation is a mailbox message. The two LEDs are on lines 2 and 7.
 - **A pin from `New` still compiles to one store.** `TestOutputOneStore` checks this.
 
@@ -467,15 +468,18 @@ type Bus interface {
 - **A reserved address returns an error.** This includes zero, so a `Conn` without an address does not send a general call.
 - **Each transfer has a timeout.** After a timeout, the RP2040 driver resets the controller before the next transfer.
 
-There are three buses:
+There are four buses:
 
 | Constructor | Pins |
 |---|---|
 | `NewRP2040` | The pins that the controller can use |
 | `NewAM335x` | The fixed pins of bus 0, 1 or 2 |
+| `NewESP32C3` | Any two pins, except those of the flash and the USB port |
 | `NewBitBang` | Any two `gpio.OpenDrain` pins, on any chip |
 
 On a BeagleBone Black, `NewAM335x(0, 400_000)` finds the same devices as U-Boot, and reads the same data from the EEPROM.
+
+On a XIAO ESP32-C3, `NewESP32C3(6, 7, 100_000)` finds an SSD1306 display at address 3c. A test with 3000 transfers of random lengths up to 100 bytes had no errors, at 100 kHz and at 400 kHz. The test also wrote to an address without a device. **The FIFO protection bit, `FIFO_PRT_EN`, must stay on.** Without it, the controller reads more bytes than it sends, and the next transfer sends an incorrect address.
 
 `tmp102.Device` has no `Start`, because the sensor measures from power-on. The example uses 13368 bytes of flash at `-opt=z`, against 10876 with the upstream driver and `machine.I2C`. Most of the difference is the timeout, the error texts and type data.
 
@@ -901,10 +905,10 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 
 | Package | Contents | Targets |
 |---|---|---|
-| `gpio` | `Output`, `Bank`, and one file for each chip family | RP2040, ATmega328P, BCM283x, AM335x |
+| `gpio` | `Output`, `Bank`, and one file for each chip family | RP2040, ATmega328P, BCM283x, AM335x, ESP32-C3 |
 | `spi` | `Bus`, `Conn`, `Tx`, and one file for each controller | RP2040, ATmega328P |
 | `repl` | `REPL`, `Command`, and one function for each class of device | all |
-| `i2c` | `Bus`, `Conn`, the bus in software, and one file for each controller | RP2040 first |
+| `i2c` | `Bus`, `Conn`, the bus in software, and one file for each controller | RP2040, AM335x, ESP32-C3 |
 | `st7735`, `st7789`, `tmp102`, `ssd1306` | The existing drivers, changed to use a `Conn` | all |
 | `dma` | `Buffer`, and one file for each chip family | BCM2835, BCM2836, BCM2837 |
 | `usbhost` | Interfaces and `Host` | all |
@@ -915,7 +919,7 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 | `console` | Text on a `Buffer`, with a font from `tinyfont` | all |
 | `examples/console` | A REPL on a monitor | `beaglebone-black` |
 | `examples/gpio` | Blink | `pico` |
-| `examples/lorenz` | The Lorenz attractor | `examples/lorenz/microview.json`, on the MicroView |
+| `examples/lorenz` | The Lorenz attractor | `examples/lorenz/microview.json`, on the MicroView, and `xiao-esp32c3` with an SSD1306 on I2C |
 | `examples/usbhost` | Prints keys, mouse motion and the start of a disk | the four boards |
 | `examples/framebuffer` | Colour bars, and a zoom into the Mandelbrot set | the four boards and the Pi 4B |
 

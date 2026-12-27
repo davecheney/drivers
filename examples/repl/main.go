@@ -1,4 +1,4 @@
-//go:build !qemu && !raspberrypi_3b && !beaglebone_black
+//go:build !qemu && !raspberrypi_3b && !beaglebone_black && !xiao_esp32c3
 
 package main
 

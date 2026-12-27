@@ -4,6 +4,10 @@
 // It runs on the SparkFun MicroView:
 //
 //	tinygo flash -target=./examples/lorenz/microview.json -gc=none -serial=none ./examples/lorenz
+//
+// It also runs on the XIAO ESP32-C3 with an SSD1306 display on I2C:
+//
+//	tinygo flash -target=xiao-esp32c3 ./examples/lorenz
 package main
 
 import (
