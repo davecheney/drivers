@@ -21,24 +21,39 @@ func TestOutputOneStore(t *testing.T) {
 	}
 	for _, test := range []struct {
 		target    string
+		program   string
 		high, low []string
 	}{
 		{
 			"pico",
+			"./testdata/output",
 			[]string{"store volatile i32 8192, ptr inttoptr (i32 -805306348 to ptr)"},   // GPIO_OUT_SET
 			[]string{"store volatile i32 131072, ptr inttoptr (i32 -805306344 to ptr)"}, // GPIO_OUT_CLR
 		},
 		{
+			"pico",
+			"./testdata/bank",
+			[]string{"store volatile i32 8192, ptr inttoptr (i32 -805306348 to ptr)"},   // GPIO_OUT_SET
+			[]string{"store volatile i32 131072, ptr inttoptr (i32 -805306344 to ptr)"}, // GPIO_OUT_CLR
+		},
+		{
+			"raspberrypi-3b",
+			"./testdata/bank",
+			[]string{"store volatile i32 8192, ptr inttoptr (i32 1059061788 to ptr)"},   // GPSET0
+			[]string{"store volatile i32 131072, ptr inttoptr (i32 1059061800 to ptr)"}, // GPCLR0
+		},
+		{
 			"arduino",
+			"./testdata/output",
 			[]string{"load volatile i8, ptr inttoptr (i16 40 to ptr)", "or i8 %0, 32", "store volatile i8 %1, ptr inttoptr (i16 40 to ptr)"},  // PORTC
 			[]string{"load volatile i8, ptr inttoptr (i16 43 to ptr)", "and i8 %0, -3", "store volatile i8 %1, ptr inttoptr (i16 43 to ptr)"}, // PORTD
 		},
 	} {
 		for _, opt := range []string{"1", "2", "z"} {
-			t.Run(test.target+"/opt="+opt, func(t *testing.T) {
+			t.Run(test.target+"/"+filepath.Base(test.program)+"/opt="+opt, func(t *testing.T) {
 				t.Parallel()
 				out := filepath.Join(t.TempDir(), "output.ll")
-				cmd := exec.Command("tinygo", "build", "-target="+test.target, "-opt="+opt, "-o", out, "./testdata/output")
+				cmd := exec.Command("tinygo", "build", "-target="+test.target, "-opt="+opt, "-o", out, test.program)
 				if msg, err := cmd.CombinedOutput(); err != nil {
 					t.Fatalf("%v\n%s", err, msg)
 				}

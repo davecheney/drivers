@@ -11,9 +11,10 @@ import (
 
 // Pin functions, RP2040 datasheet 2.19.2.
 const (
-	FunctionSPI = 1
-	FunctionI2C = 3
-	FunctionSIO = 5
+	FunctionSPI  = 1
+	FunctionI2C  = 3
+	FunctionSIO  = 5
+	FunctionNone = 31
 )
 
 // SetFunction connects a pin to a peripheral.
@@ -22,6 +23,12 @@ func SetFunction(pin uint8, function uint32) {
 	pad.ReplaceBits(rp.PADS_BANK0_GPIO0_IE, rp.PADS_BANK0_GPIO0_IE|rp.PADS_BANK0_GPIO0_OD, 0)
 	ctrl := (*volatile.Register32)(unsafe.Add(unsafe.Pointer(rp.IO_BANK0), uintptr(pin)*8+4))
 	ctrl.Set(function)
+}
+
+// Function returns the function of a pin.
+func Function(pin uint8) uint32 {
+	ctrl := (*volatile.Register32)(unsafe.Add(unsafe.Pointer(rp.IO_BANK0), uintptr(pin)*8+4))
+	return ctrl.Get() & rp.IO_BANK0_GPIO0_CTRL_FUNCSEL_Msk
 }
 
 // EnablePullUp enables the pull-up of a pin and disables the pull-down.

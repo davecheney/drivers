@@ -1,4 +1,4 @@
-//go:build !qemu
+//go:build !qemu && !raspberrypi_3b
 
 package main
 
@@ -11,12 +11,10 @@ import (
 )
 
 var (
-	led gpio.Output = gpio.NewOutput(25, gpio.ActiveHigh)
-
 	console = &repl.REPL{
 		Port: machine.Serial,
 		Commands: []repl.Command{
-			repl.Output(led),
+			repl.GPIO(gpio.New()),
 		},
 	}
 )

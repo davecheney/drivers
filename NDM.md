@@ -4,7 +4,7 @@ Status: draft 27, 2026-12-27. This is the design for the `ndm` branch.
 
 | Package | State |
 |---|---|
-| `gpio` | RP2040 output pins and open-drain pins. ATmega328P output pins |
+| `gpio` | RP2040 output pins and open-drain pins. ATmega328P output pins. Raspberry Pi banks, with output and input pins |
 | `i2c` | RP2040 controller and a bus in software |
 | `repl` | `Output`, `SPI`, `I2C` and `Display` commands |
 | `spi` | RP2040 and ATmega328P controllers, and `Do` |
@@ -229,8 +229,33 @@ var (
 - **There is no `Start`.** For a package variable, the setup is complete before `main` runs.
 - **`Set(true)` makes the signal active.** For an active-low pin, that is a low level. The code that uses the pin does not need to know the polarity. `machine.Pin.Set(true)` means a high level, so an existing driver must change when it receives a `gpio.Output`.
 - **A device that uses a pin has a field for it.** For example, `st7735` has a `DC gpio.Output` field.
-- **There is no device for the bank.** U-Boot has one device for each bank, and a separate descriptor for each pin. Here the pin value has the function of the descriptor.
+- **A pin can come from a bank.** See below. The ATmega328P does not have a bank yet.
 - **There is no ownership check.** U-Boot records the owner of each pin, because its device tree and its shell select pins at run time. A TinyGo program names its pins in its source. `machine.Pin` has no check either.
+
+### Banks
+
+A bank is a device with a number of pins, and each pin has its own state. U-Boot has the same device.
+
+```go
+type Bank interface {
+	Pins() int
+	Output(pin uint8, p Polarity) Output
+	Input(pin uint8, p Polarity) Input
+	State(pin uint8) (State, error)
+}
+
+var (
+	bank = gpio.New()
+	CS   = bank.Output(17, gpio.ActiveLow)
+)
+```
+
+- **`New` returns the bank of the chip.** `Output` and `Input` configure a pin and return it.
+- **`State` reads the function and the level of a pin,** and does not change the pin. The REPL uses it to show all the pins.
+- **The Raspberry Pi 3B has two banks.** `NewFirmware` returns the second one. Its 8 lines are on a chip that only the firmware can use, so each operation is a mailbox message. The two LEDs are on lines 2 and 7.
+- **A pin from `New` still compiles to one store.** `TestOutputOneStore` checks this.
+
+A logic analyser showed the correct pulses from the REPL, with the last pin as active low: GPIO17, 27, 22 and 23 of a Raspberry Pi 3B, and GP2 to GP5 of a Pico.
 
 ### The pin is one integer
 
@@ -285,7 +310,7 @@ type OpenDrain interface {
 
 The I2C bus in software needs pins that it can pull low, release and read. `NewOpenDrain` releases the pin and enables its pull-up. It has no polarity, because only a low level is active on such a wire.
 
-There are no inputs, other pulls or interrupts.
+The ATmega328P has no inputs. There are no other pulls or interrupts.
 
 ## SPI
 
@@ -745,12 +770,25 @@ var Console = &repl.REPL{
 - **For `spi`, the index selects a device and not a bus,** because a transfer needs a CS pin and a speed. `spi 0 m3 9f` uses mode 3.
 - **For `usb`, the index selects a host.** `usb 0 tree` prints its devices.
 - **For `i2c`, the index selects a bus,** and the person types the address. The scan needs this. It reads one byte from each address, because a write can change a device.
-- **A command is for devices that the program declares.** A person cannot select a pin number at the prompt, so a typing error cannot operate an unknown pin.
+- **A command is for devices that the program declares.** `repl.Output` operates only the pins in its list.
+- **`repl.GPIO` operates all the pins of a bank.** The index selects the bank, and the next number is the pin. There is no protection: `gpio 0 14 output` stops the serial console of a Raspberry Pi.
 - **A command uses the same interface as a program.** `repl.Output` accepts any `gpio.Output`. A new chip needs no new command.
 - **A new class of device adds one function that returns a `Command`.** A program that does not use it does not contain it.
 - **`Poll` processes the bytes that are available, and does not wait.** The program calls it from its main loop, as it calls `Host.Poll`. This also works on BCM2835, which has no goroutines.
 - **`Port` is a small interface,** with `Buffered`, `ReadByte` and `Write`. `machine.Serial` implements it, and so can a fake for tests.
 - **An unknown command prints the list of commands.**
+
+This is `repl.GPIO` on a Raspberry Pi 3B:
+
+```
+> gpio
+0: BCM283x, 54 pins
+1: firmware, 8 pins
+> gpio 0 17 output active-low
+> gpio 0 17 on
+> gpio 0 17
+17: output 0
+```
 
 ### Prototype
 
@@ -787,7 +825,7 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 
 | Package | Contents | Targets |
 |---|---|---|
-| `gpio` | `Output`, and one file for each chip family | RP2040, ATmega328P |
+| `gpio` | `Output`, `Bank`, and one file for each chip family | RP2040, ATmega328P, BCM283x |
 | `spi` | `Bus`, `Conn`, `Tx`, and one file for each controller | RP2040, ATmega328P |
 | `repl` | `REPL`, `Command`, and one function for each class of device | all |
 | `i2c` | `Bus`, `Conn`, the bus in software, and one file for each controller | RP2040 first |
@@ -895,7 +933,7 @@ To load the program on the serial line in place of the SD card, build with `-no-
 | Example | Connect | Expected result |
 |---|---|---|
 | `examples/gpio` | nothing | The LED is on for 500 ms and off for 500 ms |
-| `examples/repl` | serial terminal | `gpio 0 on` and `gpio 0 off` control the LED. `help` prints the command list |
+| `examples/repl` | serial terminal | `gpio 0 25 output`, then `gpio 0 25 on` and `gpio 0 25 off` control the LED. `help` prints the command list |
 | `examples/spi` | GP19 to GP16 | `spi 0 2a 0 ff` prints `2a 00 ff` |
 | `examples/spi` | nothing on GP16, logic analyser on GP17, GP18, GP19 | One transaction: CS (GP17) is low for all three bytes, and the clock (GP18) is not above 1 MHz |
 | `examples/i2c` | TMP102 or other device on GP4 (SDA) and GP5 (SCL) | `i2c 0 scan` prints its address |
