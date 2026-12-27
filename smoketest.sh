@@ -86,6 +86,7 @@ tinygo build -size short -o ./build/test.hex -target=pybadge ./examples/shifter/
 tinygo build -size short -o ./build/test.hex -target=microbit ./examples/sht3x/main.go
 tinygo build -size short -o ./build/test.hex -target=microbit ./examples/sht4x/main.go
 tinygo build -size short -o ./build/test.hex -target=microbit ./examples/shtc3/main.go
+tinygo build -size short -o ./build/test.hex -target=pico ./examples/spi/main.go
 tinygo build -size short -o ./build/test.hex -target=xiao-ble ./examples/ssd1306/
 tinygo build -size short -o ./build/test.hex -target=xiao-rp2040 ./examples/ssd1306/
 tinygo build -size short -o ./build/test.hex -target=thumby ./examples/ssd1306/

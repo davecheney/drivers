@@ -4,8 +4,8 @@ package gpio
 
 import (
 	"device/rp"
-	"runtime/volatile"
-	"unsafe"
+
+	"tinygo.org/x/drivers/internal/rp2040"
 )
 
 // OutputPin is an output pin. Bits 0-4 are the pin number, and bit 7 is set for active low.
@@ -34,11 +34,7 @@ func (p OutputPin) setup() {
 	mask := uint32(1) << offset
 	p.Set(false)
 	rp.SIO.GPIO_OE_SET.Set(mask)
-	pad := (*volatile.Register32)(unsafe.Add(unsafe.Pointer(rp.PADS_BANK0), uintptr(offset)*4+4))
-	pad.ReplaceBits(rp.PADS_BANK0_GPIO0_IE, rp.PADS_BANK0_GPIO0_IE|rp.PADS_BANK0_GPIO0_OD, 0)
-	// IO_BANK0 GPIOn_CTRL.FUNCSEL = SIO, RP2040 datasheet 2.19.6.1.
-	ctrl := (*volatile.Register32)(unsafe.Add(unsafe.Pointer(rp.IO_BANK0), uintptr(offset)*8+4))
-	ctrl.Set(5)
+	rp2040.SetFunction(offset, rp2040.FunctionSIO)
 }
 
 // Set implements Output.

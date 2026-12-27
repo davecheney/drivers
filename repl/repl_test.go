@@ -3,6 +3,8 @@ package repl
 import (
 	"errors"
 	"testing"
+
+	"tinygo.org/x/drivers/spi"
 )
 
 type fakePort struct {
@@ -76,5 +78,29 @@ func TestLongLine(t *testing.T) {
 	r.Poll()
 	if len(port.out) != len(r.line) {
 		t.Errorf("accepted %d bytes, want %d", len(port.out), len(r.line))
+	}
+}
+
+// loopback is an SPI bus that receives the bytes that it sends.
+type loopback struct{}
+
+func (loopback) Begin(uint32, spi.Mode) error { return nil }
+func (loopback) Write(w []byte) error         { return nil }
+func (loopback) Read(r []byte) error          { return nil }
+func (loopback) Transfer(w, r []byte) error   { copy(r, w); return nil }
+
+func TestSPI(t *testing.T) {
+	for _, test := range []struct{ in, out string }{
+		{"dev 2a 0 FF\r", "dev 2a 0 FF\r\n2a 00 ff \r\n> "},
+		{"dev\r", "dev\r\nusage: dev <hex byte>...\r\n> "},
+		{"dev 100\r", "dev 100\r\nusage: dev <hex byte>...\r\n> "},
+		{"dev zz\r", "dev zz\r\nusage: dev <hex byte>...\r\n> "},
+	} {
+		port := &fakePort{in: []byte(test.in)}
+		r := REPL{Port: port, Commands: []Command{SPI("dev", &spi.Conn{Bus: loopback{}}, spi.Mode0)}}
+		r.Poll()
+		if string(port.out) != test.out {
+			t.Errorf("output is %q, want %q", port.out, test.out)
+		}
 	}
 }
