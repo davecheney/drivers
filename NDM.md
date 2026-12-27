@@ -641,7 +641,7 @@ func Zero(d Device, start, count int64) error // for the EraseBlocks method of a
 
 ## Framebuffer
 
-The first target is the Pi. The LCDC and the HDMI encoder of the BeagleBone Black are the second. They show whether the design is only correct for the Pi.
+The first target is the Pi. The LCDC and the HDMI encoder of the BeagleBone Black are the second. `Buffer` and `Flush` did not change for it, so the design is not only correct for the Pi.
 
 ### What the programs need
 
@@ -715,6 +715,26 @@ A driver only opens the buffer.
 - **The driver removes the bus alias from the address,** with the mask `0x3fffffff`.
 - **A size of 0 selects the current size of the display.** The driver then asks for it with tag `0x40003`.
 
+### LCDC driver
+
+`OpenLCDC` starts the display controller of the AM335x. The HDMI encoder of the BeagleBone Black is a separate device, `tda19988`, because an LCD cape does not use it.
+
+```go
+var HDMI = &tda19988.Device{Bus: i2c.NewAM335x(0, 400_000)}
+
+fb, err := framebuffer.OpenLCDC[uint16](framebuffer.Mode1280x720)
+...
+err = HDMI.Start(framebuffer.Mode1280x720)
+```
+
+- **The program selects a `Mode`.** The controller has no firmware that knows the monitor. `HDMI.EDID` reads the data of the monitor.
+- **`T` is only `uint16`,** because the board connects 16 colour wires.
+- **The program sets up the encoder only over I2C.** It is asleep after a reset, and does not respond to its address `70` until the driver writes to address `34`.
+- **The driver allocates the memory,** as whole cache lines from `dma`.
+- **The picture is DVI.** There is no sound.
+
+`examples/framebuffer` shows its bars on a BeagleBone Black at 1280x720.
+
 ### Pixels
 
 | `T` | Bits |
@@ -733,7 +753,6 @@ A driver only opens the buffer.
 - **Fill, copy and scroll,** when a program needs them.
 - **Two buffers.** A program that draws during a refresh can show parts of two frames. The Pi can show either half of a buffer with twice the height. This needs an operation of the driver, so it needs an interface or a field in `Buffer`.
 - **A `drivers.Displayer` for the font packages.** It is a type that contains a `Buffer`.
-- **The BeagleBone Black.** `OpenLCDC` programs the LCDC, and the program allocates the memory. The TDA19988 encoder is a separate device on I2C, because an LCD cape does not use it.
 
 ### Not solved
 

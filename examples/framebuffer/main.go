@@ -1,3 +1,5 @@
+//go:build !beaglebone_black
+
 // This example draws red, green and blue bars with a white border on a Raspberry Pi.
 package main
 
@@ -14,17 +16,7 @@ func main() {
 		return
 	}
 	println("size", fb.Width, fb.Height, "stride", fb.Stride)
-	colors := [...]uint32{0xff0000, 0x00ff00, 0x0000ff}
-	for y := range fb.Height {
-		row := fb.Pix[y*fb.Stride:][:fb.Width]
-		for x := range row {
-			row[x] = colors[x*len(colors)/fb.Width]
-			if x == 0 || y == 0 || x == fb.Width-1 || y == fb.Height-1 {
-				row[x] = 0xffffff
-			}
-		}
-	}
-	framebuffer.Flush(fb.Pix)
+	drawBars(fb, [...]uint32{0xff0000, 0x00ff00, 0x0000ff}, 0xffffff)
 	for {
 		time.Sleep(time.Second)
 	}
