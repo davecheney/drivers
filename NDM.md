@@ -1,6 +1,6 @@
 # New driver model: GPIO, SPI, I2C, REPL and DWC2 USB host
 
-Status: draft 20, 2026-12-27. This is the design for the `ndm` branch.
+Status: draft 21, 2026-12-27. This is the design for the `ndm` branch.
 
 | Package | State |
 |---|---|
@@ -12,7 +12,7 @@ Status: draft 20, 2026-12-27. This is the design for the `ndm` branch.
 | `tmp102` | Uses `i2c.Conn` |
 | `ssd1306` | Uses `i2c.Conn` or `spi.Conn` |
 | `dma` | Buffers for the BCM283x |
-| `usbhost` | Hubs, and the DWC2 controller without split transactions |
+| `usbhost` | Hubs, and the DWC2 controller |
 | `usbhid`, `usbmsc` | Keyboard, mouse and disk |
 
 ## Goal
@@ -187,9 +187,14 @@ The driver uses one host channel, one `dma.Buffer` and no interrupts. U-Boot has
 
 `GAHBCFG` has the value of the Linux driver for this chip. Its bit 4 makes the controller wait until its data is in memory. U-Boot does not set this bit.
 
-**Split transactions are the difficult part.** The hub on the Pi 1B, 2B and 3B is high-speed, and most keyboards and mice are low-speed or full-speed. The hub translates between them, and the driver must start and complete each transfer in the correct frames while it polls. High-speed disks do not need this. The Zero W does not need it for a device directly in its port.
+**Split transactions are the difficult part.** The hub on the Pi 1B, 2B and 3B is high-speed, and most keyboards and mice are low-speed or full-speed. The hub translates between them. High-speed disks do not need this, and the Zero W does not need it for a device directly in its port.
 
-The driver does not have them yet. A device that needs them does not attach, and `Poll` returns an error with this reason.
+A split transfer has two parts for each packet. The start split sends the request to the hub, and complete splits ask for the result.
+
+- **For control and bulk transfers, the time is not important.** The driver repeats the complete split until the hub has a result.
+- **For interrupt transfers, the hub retains the result for a short time.** The driver starts in one of the first 4 microframes of a frame. It then asks in the second, third and fourth microframe after the start. So a poll of a keyboard can wait for up to 1 ms.
+- **After an error, the driver clears the buffer of the hub.** Otherwise the hub can refuse the transfers of other devices.
+- **`usbhost/dwc2_transfer.go` contains this logic without registers.** Its tests simulate the hub and its microframes, because QEMU has no split transactions.
 
 ## GPIO pin
 
@@ -568,8 +573,8 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 | Step | Work | Result |
 |---|---|---|
 | 1 | `usbhost`, with attach and removal in `Poll`, the fake controller and unit tests | Complete |
-| 2 | `dwc2.go`, with cache maintenance. This is written and needs the hardware checks | Keyboard, mouse and disk on the Zero W. High-speed disks on the Pi 1B, 2B and 3B |
-| 3 | Split transactions | Keyboard and mouse on the Pi 1B, 2B and 3B |
+| 2 | `dwc2.go`, with cache maintenance. It needs the hardware checks | Keyboard, mouse and disk on the Zero W. High-speed disks on the Pi 1B, 2B and 3B |
+| 3 | Split transactions. They need the hardware checks | Keyboard and mouse on the Pi 1B, 2B and 3B |
 
 ## Hardware checks
 
@@ -645,7 +650,9 @@ A 128x64 SPI module on a `pico` needs one more check, because of the note in the
 | all | A USB 2.0 disk | The number of blocks, and the first 16 bytes. |
 | all | Remove the disk and connect it again | The same lines again |
 | 1B, 2B, 3B | Nothing | `usb 0 tree` prints the hub and the Ethernet device |
-| 1B, 2B, 3B | A keyboard | An error about a slow device behind a high-speed hub |
+| 1B, 2B, 3B | A keyboard | The same lines as on the Zero W. Type fast for a minute, and look for missing keys |
+| 1B, 2B, 3B | A keyboard, a mouse and a disk together | All three work |
+| 1B, 2B, 3B | Remove the keyboard while a key is pressed | The key is released, and the other devices continue to work |
 
 **The disk test is also the check of the cache maintenance.** If the bytes are different after each start, it is not correct.
 

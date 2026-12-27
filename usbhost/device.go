@@ -15,6 +15,18 @@ type Device struct {
 	hub *hub // nil if the device is not a hub
 }
 
+// translator returns the high-speed hub that translates for a slower device, and the port of that hub.
+// It returns nil for a high-speed device. The root port must be high-speed.
+func (d *Device) translator() (hub *Device, port uint8) {
+	if d.Speed == High {
+		return nil, 0
+	}
+	for d.Parent != nil && d.Parent.Speed != High {
+		d = d.Parent
+	}
+	return d.Parent, d.Port
+}
+
 // Interface is one function of a device.
 type Interface struct {
 	Device                    *Device

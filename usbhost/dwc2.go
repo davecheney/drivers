@@ -72,39 +72,11 @@ const (
 	portPowered    = 1 << 12
 	portWriteClear = 1<<1 | 1<<2 | 1<<3 | 1<<5 // the port also disables if a program writes 1 to bit 2
 	portSpeedPos   = 17
-
-	channelIn       = 1 << 15
-	channelLowSpeed = 1 << 17
-	channelOnePer   = 1 << 20
-	channelOddFrame = 1 << 29
-	channelDisable  = 1 << 30
-	channelEnable   = 1 << 31
-
-	intComplete    = 1 << 0
-	intHalted      = 1 << 1
-	intStall       = 1 << 3
-	intNAK         = 1 << 4
-	intFrameOverr  = 1 << 9
-	intAll         = 0x3fff
-	sizePacketsPos = 19
-	sizePIDPos     = 29
-
-	pidData0 = 0
-	pidData1 = 2
-	pidSetup = 3
-)
-
-const (
-	dwc2Buffer      = 4096
-	transferTimeout = 10 * time.Second
-	// The interrupt transfer starts in the next frame, and has one packet.
-	interruptTimeout = 20 * time.Millisecond
 )
 
 var (
 	errController = errors.New("usb: controller does not respond")
 	errPort       = errors.New("usb: port did not reset")
-	errSplit      = errors.New("usb: no support for a slow device behind a high-speed hub")
 )
 
 // Start implements Controller.
@@ -225,112 +197,62 @@ func (c *DWC2) Transfer(ep *Endpoint, data []byte) (int, error) {
 }
 
 func (c *DWC2) transfer(ep *Endpoint, pid *uint32, data []byte) (int, error) {
-	if ep.Device.Speed != High && c.Port().Speed == High {
-		return 0, errSplit
+	var hub *Device
+	var port uint8
+	if c.Port().Speed == High {
+		hub, port = ep.Device.translator()
 	}
-	timeout := transferTimeout
-	if ep.Type == Interrupt {
-		timeout = interruptTimeout
-		data = data[:min(len(data), int(ep.MaxPacket))]
+	n, err := transfer(c, ep, pid, data, hub, port)
+	if hub != nil && ep.Type != Interrupt && (err == ErrBus || err == ErrTimeout) {
+		c.clearTranslator(hub, ep)
 	}
-	start := time.Now()
-	done, failures := 0, 0
-	for {
-		chunk := min(len(data)-done, dwc2Buffer/int(ep.MaxPacket)*int(ep.MaxPacket))
-		n, err := c.run(ep, pid, data[done:][:chunk], start, timeout)
-		done += n
-		if n > 0 {
-			failures = 0
+	return n, err
+}
+
+// clearTranslator makes the hub ready for other devices after an error, USB 2.0 11.24.2.3.
+func (c *DWC2) clearTranslator(hub *Device, ep *Endpoint) {
+	const clearBuffer = 8
+	value := uint16(ep.Number) | uint16(ep.Device.Address)<<4 | uint16(ep.Type)<<11
+	for _, in := range [...]bool{false, true} {
+		// A control endpoint has both directions.
+		if ep.Type != Control && ep.In != in {
+			continue
 		}
-		switch err {
-		case nil:
-			if n < chunk || done == len(data) {
-				return done, nil
-			}
-		case ErrNAK:
-			if ep.Type == Interrupt {
-				return done, err
-			}
-			if time.Since(start) > timeout {
-				return done, ErrTimeout
-			}
-		case ErrBus:
-			// USB 2.0 8.5.2 permits three attempts.
-			if failures++; failures == 3 {
-				return done, err
-			}
-		default:
-			return done, err
+		if in {
+			value |= 1 << 15
 		}
+		// The hub has one translator for all ports, and its number is 1.
+		c.Control(hub, Setup{RequestType: toPort, Request: clearBuffer, Value: value, Index: 1}, nil)
 	}
 }
 
-// run does one operation of the channel. It returns the length of the data that it transferred, also with an error.
-func (c *DWC2) run(ep *Endpoint, pid *uint32, data []byte, start time.Time, timeout time.Duration) (int, error) {
+func (c *DWC2) frame() uint32 { return c.regs.HFNUM.Get() & frameMask }
+
+func (c *DWC2) read(p []byte) {
+	c.buf.Invalidate(len(p))
+	copy(p, c.buf.Bytes())
+}
+
+func (c *DWC2) execute(o operation, end time.Time) (flags, left uint32) {
 	r := c.regs
-	packet := int(ep.MaxPacket)
-	packets := max(1, (len(data)+packet-1)/packet)
-	size := len(data)
-	channel := uint32(packet) | uint32(ep.Number)<<11 | uint32(ep.Type)<<18 | uint32(ep.Device.Address)<<22 | channelOnePer
-	if ep.In {
-		channel |= channelIn
-		size = packets * packet // the device can send a full packet
-		c.buf.Invalidate(size)
+	if o.channel&channelIn != 0 {
+		c.buf.Invalidate(o.size)
 	} else {
-		copy(c.buf.Bytes(), data)
-		c.buf.Flush(size)
+		c.buf.Flush(copy(c.buf.Bytes(), o.data))
 	}
-	if ep.Device.Speed == Low {
-		channel |= channelLowSpeed
-	}
-	if ep.Type == Interrupt && r.HFNUM.Get()&1 == 0 {
-		channel |= channelOddFrame // the next frame
-	}
-	r.HCSPLT.Set(0)
+	r.HCSPLT.Set(o.split)
 	r.HCINT.Set(intAll)
-	r.HCTSIZ.Set(uint32(size) | uint32(packets)<<sizePacketsPos | *pid<<sizePIDPos)
+	r.HCTSIZ.Set(uint32(o.size) | uint32(o.packets)<<sizePacketsPos | o.pid<<sizePIDPos)
 	r.HCDMA.Set(c.buf.Address())
-	r.HCCHAR.Set(channel | channelEnable)
-
-	timedOut := false
+	r.HCCHAR.Set(o.channel | channelEnable)
 	for !r.HCINT.HasBits(intHalted) {
-		if time.Since(start) > timeout {
+		if time.Now().After(end) {
 			// The controller repeats a transaction while the device has no data.
-			timedOut = true
-			r.HCCHAR.Set(channel | channelEnable | channelDisable)
-			if !wait(&r.HCINT, intHalted, intHalted) {
-				return 0, errController
-			}
+			r.HCCHAR.Set(o.channel | channelEnable | channelDisable)
+			wait(&r.HCINT, intHalted, intHalted)
+			flags = intTimeout
+			break
 		}
 	}
-	flags, left := r.HCINT.Get(), r.HCTSIZ.Get()
-	if *pid != pidSetup {
-		*pid = left >> sizePIDPos & 3
-	}
-
-	// The byte count is correct only after a complete transfer.
-	n := (packets - int(left>>sizePacketsPos&0x3ff)) * packet
-	if flags&intComplete != 0 {
-		n = size
-		if ep.In {
-			n -= int(left & 0x7ffff)
-		}
-	}
-	n = min(n, len(data))
-	if ep.In {
-		c.buf.Invalidate(n)
-		copy(data, c.buf.Bytes()[:n])
-	}
-	switch {
-	case flags&intComplete != 0:
-		return n, nil
-	case flags&intStall != 0:
-		return n, ErrStall
-	case timedOut && ep.Type != Interrupt:
-		return n, ErrTimeout
-	case timedOut, flags&(intNAK|intFrameOverr) != 0:
-		return n, ErrNAK
-	default:
-		return n, ErrBus
-	}
+	return flags | r.HCINT.Get(), r.HCTSIZ.Get()
 }
