@@ -337,7 +337,55 @@ type OpenDrain interface {
 
 The I2C bus in software needs pins that it can pull low, release and read. `NewOpenDrain` releases the pin and enables its pull-up. It has no polarity, because only a low level is active on such a wire.
 
-On the RP2040, `NewInputPullUp` returns an input pin for a switch to ground. The ATmega328P has no inputs. There are no other pulls or interrupts.
+On the RP2040, `NewInputPullUp` returns an input pin for a switch to ground. The ATmega328P has no inputs. There are no other pulls.
+
+### Pin interrupts
+
+This part is a design, and there is no code. The RP2040 is the first chip, and a rotary encoder is the first device.
+
+```go
+// Interrupt is an input that calls a function when its signal changes.
+type Interrupt interface {
+	Input
+
+	// OnChange selects the function to call. It runs in an interrupt handler.
+	OnChange(handler func(active bool)) error
+}
+```
+
+`machine.Pin.SetInterrupt` has three users in this repository, and none of them needs to select an edge.
+
+| Driver | Changes that it uses | Work in the handler |
+|---|---|---|
+| Rotary encoder | Both | Reads two pins and changes a count |
+| Infrared receiver | Both | Measures the time from the last change |
+| `sx126x` radio | To active | Tells the main code to read the radio, because the handler must not use SPI |
+
+- **There are no constants for the edges.** The handler receives the new state of the signal, and can ignore one of the two.
+- **`active` includes the polarity.** For a button to ground, `true` means that a person presses it. With `machine.Pin`, this is `PinFalling`.
+- **There is no new constructor.** The input pin of the RP2040 receives the method. On a chip without pin interrupts, the pin does not have it, and a program that needs it does not compile.
+- **The driver of the device calls `OnChange` in its `Start`.** The program only supplies the pins:
+
+```go
+var knob = &encoder.Device{
+	A: gpio.NewInputPullUp(17, gpio.ActiveLow),
+	B: gpio.NewInputPullUp(18, gpio.ActiveLow),
+}
+```
+
+- **The handler is not a parameter of the constructor.** It is a method of the device that contains the pin, and Go reports an initialization cycle. A change could also occur before the device is ready.
+- **`OnChange` returns an error,** because a chip can have fewer interrupt channels than pins. The nRF52 has 8.
+- **A handler must not wait, allocate memory or use a bus.** It records the change, and the main code does the work.
+
+The limits are:
+
+- **The Raspberry Pi and the BeagleBone Black do not have it.** TinyGo has no interrupt handlers for them, so their drivers poll.
+- **A program cannot use `OnChange` and `machine.Pin.SetInterrupt` on the same chip.** TinyGo accepts only one handler for each interrupt.
+- **A short pulse can end before the handler reads the pin.** The handler then receives only the last state.
+
+U-Boot has no interrupts in its GPIO class.
+
+**Not solved:** which core runs the handler on a chip with two cores. `machine` uses the core that calls `SetInterrupt`.
 
 ## SPI
 
