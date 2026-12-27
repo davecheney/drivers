@@ -1,6 +1,6 @@
 # New driver model: GPIO, SPI, I2C, REPL and DWC2 USB host
 
-Status: draft 30, 2026-12-27. This is the design for the `ndm` branch.
+Status: draft 31, 2026-12-27. This is the design for the `ndm` branch.
 
 | Package | State |
 |---|---|
@@ -15,7 +15,8 @@ Status: draft 30, 2026-12-27. This is the design for the `ndm` branch.
 | `usbhcd` | Hubs, and the DWC2 controller |
 | `usbhid`, `usbmsc` | Keyboard, mouse and disk |
 | `eth` | The LAN9512 and LAN9514 of the Raspberry Pi |
-| `mmc`, `block` | Design only, not agreed, on hold. See [Storage](#storage) |
+| `sdhcd`, `cyw43` | Design only. See [SDIO](#sdio) |
+| `sdcard`, `block` | Design only, not agreed, on hold. See [Storage](#storage) |
 | `framebuffer` | The BCM283x and the BCM2711 |
 
 ## Goal
@@ -618,6 +619,132 @@ This comparison uses the same compiler (0.46.0-dev), Lorenz loop, trail of 80 po
 - **A device that holds SDA low,** for example after a reset during a read. The bus returns an error. Clock pulses can release the device.
 - **Controller mode only.** The RP2040 cannot be a target on the bus.
 
+## SDIO
+
+This part is a design, and there is no code. The first SDIO device is the Wi-Fi chip of the Zero W and the 3B.
+
+### The class is the controller
+
+**`sdhcd` is the class of controllers for the SD bus,** as `usbhcd` is for USB. The bus has a clock, a command wire and data wires. Memory cards, eMMC and SDIO devices connect to it.
+
+U-Boot and Linux use the name `mmc`, which is an old type of memory card. A Wi-Fi chip is not a memory card.
+
+| USB | SD | Contents |
+|---|---|---|
+| `usbhcd` | `sdhcd` | The controllers, and the commands that all devices use |
+| `usbmsc` | `sdcard` | A memory card |
+| `eth.LAN95xx` | `cyw43` | A network device on the bus |
+
+U-Boot has no SDIO support, so Linux is the reference.
+
+### The hardware
+
+| | Card slot | Wi-Fi |
+|---|---|---|
+| Controller | SDHOST | SDHCI, from Arasan |
+| Pins | GPIO48 to GPIO53 | GPIO34 to GPIO39, function ALT3 |
+| Power | Always on | `WL_ON` |
+
+The two controllers are independent, so a program can use Wi-Fi and a memory card together.
+
+| | Zero W | 3B |
+|---|---|---|
+| Wi-Fi chip | BCM43430 | BCM43430 |
+| `WL_ON` | GPIO41 | Line 1 of the firmware |
+| `WIFI_CLK`, 32 kHz | GPIO43. Linux sets it to ALT0 | GPIO43. Linux does not set it |
+
+### Controller
+
+```go
+type Controller interface {
+	Start() error
+	SetBus(frequency uint32, width uint8) error
+	Send(c *Command) error // the command and its response
+}
+
+type Command struct {
+	Index    uint8
+	Argument uint32
+	Response Response // none, short, or short without a CRC
+	Reply    uint32
+}
+```
+
+- **`Start` resets the controller.** The functions that open a device call it, so a program does not.
+- **`SetBus` selects the fastest frequency that is not more than the request.**
+- **`Command` has no data in step 1.** Step 2 adds it, together with the first command that needs it. A memory card also needs a response of 136 bits.
+
+### SDIO devices
+
+An SDIO device has up to 7 functions. Each function has its own registers, and function 0 describes the device.
+
+```go
+type Device struct {
+	Controller      Controller
+	Functions       uint8
+	Vendor, Product uint16
+	// the address of the device
+}
+
+func Open(c Controller) (*Device, error)
+func ReadByte(d *Device, function uint8, register uint32) (uint8, error)
+func WriteByte(d *Device, function uint8, register uint32, value uint8) error
+```
+
+These functions use only `Send` and `SetBus`, so they are the same for all controllers.
+
+`Open` does these steps at 400 kHz, with one data wire:
+
+| Command | Function |
+|---|---|
+| CMD5, argument 0 | Asks for the voltages and the number of functions. No reply means that there is no device |
+| CMD5, 3.2 V to 3.4 V | Repeats until the device is ready, for up to 1 second |
+| CMD3 | The device selects its address |
+| CMD7 | Selects the device |
+| CMD52 | Reads the pointer at registers `0x09` to `0x0b`, and then the vendor and the product |
+
+**The program does not call `Open`.** The driver of the device does, because it must first switch the power on. The Wi-Fi chip is always on the board, so its driver is a package variable. It does not have the problem of a memory card that a person can change.
+
+```go
+var wifi = &cyw43.Device{
+	Controller: sdhcd.NewSDHCI(),
+	Power:      gpio.NewFirmware().Output(1, gpio.ActiveHigh),
+}
+```
+
+`cyw43` starts in step 3. In steps 1 and 2 the example does this work.
+
+### SDHCI driver
+
+`sdhcd/sdhci_bcm283x.go` has `NewSDHCI`. It uses no interrupts and no DMA.
+
+- **The registers accept only accesses of 32 bits.**
+- **Two writes must be at least two SD clock cycles apart.** If they are closer, the controller can lose the second one. This is 5 us at 400 kHz. The data register does not have this problem.
+- **The driver asks the firmware for the clock of the controller,** with tag `0x30002`. It calculates the divider from this value.
+- **`Start` sets the function and the pull of the pins.**
+
+These facts are from `drivers/mmc/bcm2835_sdhci.c` in U-Boot and the device trees of Linux.
+
+### Steps
+
+| Step | Work | It shows |
+|---|---|---|
+| 1 | `sdhcd` with `Open`, `ReadByte` and `WriteByte`, and `examples/sdio` | The power, the clocks, the pins and the commands |
+| 2 | Data with CMD53, 4 data wires, a higher frequency, and the firmware of the Wi-Fi chip | The chip runs its firmware |
+| 3 | `cyw43`, with `Send`, `Receive` and `Link` as in `eth.LAN95xx` | `examples/eth` on Wi-Fi |
+
+### Tests for step 1
+
+- **Host tests** use a simulated SDIO device. It refuses a command in the incorrect order, and it is busy for the first replies to CMD5.
+- **QEMU** has the controller and no SDIO device. `Open` must return an error, and must not wait forever.
+- **`examples/sdio`** switches the power off and on, opens the device, and prints its vendor, product and number of functions. The expected ID on both boards is `02d0:a9a6`.
+
+### Not solved
+
+1. **Does the firmware of the Pi start the 32 kHz clock?** Step 1 shows this. If the ID is not correct or there is no reply, the driver must start the clock.
+2. **Can `cyw43` use the protocol code of `soypat/cyw43439`?** That driver is for the chip of the Pico W, on SPI.
+3. **Where does the firmware come from?** The BCM43430 needs a file of about 400 KB, and a file with the settings of the board.
+
 ## Storage
 
 This part is a design. It needs more work, and there is no code.
@@ -642,21 +769,21 @@ type BlockDevice interface {
 - **`fat` reads the MBR itself** and uses the first FAT partition. It does not support GPT.
 - **`fat` does not need the size.** Only a program that formats a card does.
 
-### A host is not a card
+### A controller is not a card
 
-| | Host | Card |
+| | Controller | Card |
 |---|---|---|
-| What it is | A controller in the chip | The card in the slot |
+| What it is | A part of the chip | The card in the slot |
 | When it exists | Always, so it is a package variable | After the program opens it |
 | Can it fail | No | Yes, the slot can be empty |
 
 The program opens the card.
 
 ```go
-var host = mmc.NewSDHost()
+var slot = sdhcd.NewSDHost()
 
 func main() {
-	card, err := block.OpenSD(host)
+	card, err := block.OpenSD(slot)
 	...
 	var fs fat.FS
 	err = fs.Mount(card, 512, fat.ModeRW)
@@ -665,49 +792,40 @@ func main() {
 
 **The value is this card, and not the slot.** `fat` has buffers with the data of one card. If a person changes the card, the old value must return errors. Otherwise `fat` writes the old buffers to the new card. The program must open the new card and mount it.
 
-### Host
+### Card
 
-`mmc` is the class of SD and eMMC hosts, as `UCLASS_MMC` in U-Boot. A driver has two methods. They are `send_cmd` and `set_ios` in U-Boot.
-
-```go
-type Host interface {
-	SetBus(frequency uint32, width uint8) error
-	Send(cmd *Command) error // the command, its data and its response
-}
-```
-
-The SD protocol is the same for all hosts, so it is in functions. `Card` contains data and has no methods.
+`sdhcd` has the controllers. See [SDIO](#sdio). The protocol of a memory card is the same for all controllers, so it is in functions. `Card` contains data and has no methods.
 
 ```go
 type Card struct {
-	Host   Host
-	Blocks int64
+	Controller sdhcd.Controller
+	Blocks     int64
 	// the address of the card, and its type
 }
 
-func Open(h Host) (*Card, error)
+func Open(c sdhcd.Controller) (*Card, error)
 func Read(c *Card, p []byte, start int64) error
 func Write(c *Card, p []byte, start int64) error
 ```
 
 | File | Contents |
 |---|---|
-| `mmc/mmc.go` | `Host`, `Card` and the functions |
-| `mmc/sdhost.go` | `NewSDHost`, for the card slot of the BCM283x boards |
-| `mmc/omap.go` | Later, for the BeagleBone Black |
+| `sdcard/sdcard.go` | `Card` and the functions, in place of the existing driver for SPI |
+| `sdhcd/sdhost.go` | `NewSDHost`, for the card slot of the BCM283x boards |
+| `sdhcd/omap.go` | Later, for the BeagleBone Black |
 
-`mmc` uses `internal/checksum` if a host does not calculate the CRC.
+A controller that does not calculate the CRC uses `internal/checksum`.
 
 ### Block
 
 `block` is the class of devices with numbered blocks, as `UCLASS_BLK`. `block.Device` has the three methods that `fat` needs, and no others. So `fat` accepts each driver without an adapter.
 
 ```go
-func OpenSD(h mmc.Host) (*SD, error)
+func OpenSD(c sdhcd.Controller) (*SD, error)
 func Zero(d Device, start, count int64) error // for the EraseBlocks method of a driver
 ```
 
-- **The methods of `block.SD` only call `mmc.Read`, `mmc.Write` and `block.Zero`.**
+- **The methods of `block.SD` only call `sdcard.Read`, `sdcard.Write` and `block.Zero`.**
 - **A partition is a later addition.** `block.OpenPartition(d Device, number int)` can return a `Device` when a program needs GPT or a second partition.
 
 ### Changes to `usbmsc`
@@ -719,7 +837,7 @@ func Zero(d Device, start, count int64) error // for the EraseBlocks method of a
 1. **How does an old card value become invalid?** A new card does not answer commands with the old address until a program opens it. After that, both values can have the same address.
 2. **Is a read error the end of a card value?** A CRC error can be temporary, but a card that was removed must not return.
 3. **Must `Zero` write more than one block at a time?** A cluster can have 128 blocks, and one command for each block is slow.
-4. **Can a program use `mmc.Card` directly?** If so, `block.SD` is only an adapter for `fat`.
+4. **Can a program use `sdcard.Card` directly?** If so, `block.SD` is only an adapter for `fat`.
 5. **What does the REPL use?** Its devices are package variables, but a card exists only after `OpenSD`.
 
 ## Framebuffer
@@ -1070,6 +1188,7 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 | 3 | Split transactions. They need the hardware checks | Keyboard and mouse on the Pi 1B, 2B and 3B |
 
 10. `eth` with the LAN95xx driver. This is written and needs the hardware checks.
+11. `sdhcd` and Wi-Fi, in the steps of [SDIO](#sdio). Only the design is written.
 
 ## Hardware checks
 
