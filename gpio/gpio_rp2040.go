@@ -26,7 +26,7 @@ func (SoC) Pins() int { return pins }
 // Output implements Bank.
 func (SoC) Output(pin uint8, p Polarity) Output { return NewPin(pin, p).Output() }
 
-// Input implements Bank. It does not change the pull of the pin.
+// Input implements Bank.
 func (SoC) Input(pin uint8, p Polarity) Input { return NewPin(pin, p).Input() }
 
 // State implements Bank.
@@ -75,17 +75,19 @@ func (p RP2040Pin) Output() RP2040OutputPin {
 	return out
 }
 
-// Input makes the pin an input. It does not change the pull of the pin.
+// Input makes the pin an input without a pull.
 func (p RP2040Pin) Input() RP2040InputPin {
 	in := RP2040InputPin(p)
+	rp2040.DisablePull(uint8(p &^ activeLow))
 	in.setup()
 	return in
 }
 
 // InputPullUp makes the pin an input and enables its pull-up.
 func (p RP2040Pin) InputPullUp() RP2040InputPin {
-	in := p.Input()
+	in := RP2040InputPin(p)
 	rp2040.EnablePullUp(uint8(p &^ activeLow))
+	in.setup()
 	return in
 }
 

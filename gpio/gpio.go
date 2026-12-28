@@ -38,7 +38,7 @@ type Bank interface {
 	// Output makes a pin an output and sets it to inactive.
 	Output(pin uint8, p Polarity) Output
 
-	// Input makes a pin an input.
+	// Input makes a pin an input without a pull.
 	Input(pin uint8, p Polarity) Input
 
 	// State returns the present state of a pin and does not change it.

@@ -1,6 +1,6 @@
 # New driver model
 
-Status: draft 41, 2026-12-28. This is the design for the `ndm` branch. The USB host code and its design are in a separate module.
+Status: draft 42, 2026-12-28. This is the design for the `ndm` branch. The USB host code and its design are in a separate module.
 
 | Package | State |
 |---|---|
@@ -207,6 +207,21 @@ in := row.Input()
 ```
 
 After `Input`, the program must not use an earlier result of `Output`. The compiler does not detect this.
+
+**`Input` turns the pull off.** The state of the pin then does not depend on an earlier `InputPullUp`, on U-Boot or on the reset value. `machine.PinInput` does the same on the RP2040. `Get` remains one read of a register.
+
+I compiled a program with one input. The cost occurs once, during the setup:
+
+| Target | Flash, before and after | Added work |
+|---|---|---|
+| `pico` | 9536, 9536 | One change of a register. The alignment of the program contains the instructions |
+| `xiao-esp32c3` | 5236, 5260 | One change of a register |
+| `beaglebone-black` | 4092, 4104 | One change of a register |
+| `raspberrypi-4b` | 364, 376 | One change of a register |
+| `raspberrypi-3b` | 364, 476 | Four writes, and two waits of 10 µs |
+| `raspberrypi-zero-w` | 564, 676 | The same |
+
+The older Raspberry Pi chips need the two waits, BCM2835 ARM Peripherals section 6.1. A Raspberry Pi firmware pin has no added cost, because its message always contains the pull.
 
 ### Result
 

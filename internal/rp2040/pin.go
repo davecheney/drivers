@@ -31,6 +31,12 @@ func Function(pin uint8) uint32 {
 	return ctrl.Get() & rp.IO_BANK0_GPIO0_CTRL_FUNCSEL_Msk
 }
 
+// DisablePull disables the pull-up and the pull-down of a pin.
+func DisablePull(pin uint8) {
+	pad := (*volatile.Register32)(unsafe.Add(unsafe.Pointer(rp.PADS_BANK0), uintptr(pin)*4+4))
+	pad.ClearBits(rp.PADS_BANK0_GPIO0_PUE | rp.PADS_BANK0_GPIO0_PDE)
+}
+
 // EnablePullUp enables the pull-up of a pin and disables the pull-down.
 func EnablePullUp(pin uint8) {
 	pad := (*volatile.Register32)(unsafe.Add(unsafe.Pointer(rp.PADS_BANK0), uintptr(pin)*4+4))

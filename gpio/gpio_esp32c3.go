@@ -34,7 +34,7 @@ func (SoC) Pins() int { return pins }
 // Output implements Bank.
 func (SoC) Output(pin uint8, p Polarity) Output { return NewPin(pin, p).Output() }
 
-// Input implements Bank. It does not change the pull of the pin.
+// Input implements Bank.
 func (SoC) Input(pin uint8, p Polarity) Input { return NewPin(pin, p).Input() }
 
 // State implements Bank. The level of an unused pin is always low.
@@ -96,7 +96,7 @@ func (p ESP32C3Pin) Output() ESP32C3OutputPin {
 	return out
 }
 
-// Input makes the pin an input. It does not change the pull of the pin.
+// Input makes the pin an input without a pull.
 func (p ESP32C3Pin) Input() ESP32C3InputPin {
 	in := ESP32C3InputPin(p)
 	in.setup()
@@ -143,6 +143,7 @@ type ESP32C3InputPin uint8
 func (p ESP32C3InputPin) setup() {
 	offset := uint8(p &^ activeLow)
 	esp.GPIO.ENABLE_W1TC.Set(1 << offset)
+	esp.IO_MUX.GPIO[offset].ClearBits(esp.IO_MUX_GPIO_FUN_WPU | esp.IO_MUX_GPIO_FUN_WPD)
 	setFunction(offset)
 }
 

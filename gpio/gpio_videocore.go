@@ -80,7 +80,7 @@ func (p FirmwarePin) Output() FirmwareOutputPin {
 	return FirmwareOutputPin(p)
 }
 
-// Input makes the pin an input.
+// Input makes the pin an input without a pull.
 func (p FirmwarePin) Input() FirmwareInputPin {
 	p.configure(0)
 	return FirmwareInputPin(p)

@@ -26,7 +26,7 @@ func (SoC) Pins() int { return pins }
 // Output implements Bank.
 func (SoC) Output(pin uint8, p Polarity) Output { return NewPin(pin, p).Output() }
 
-// Input implements Bank. It does not change the pull of the pin.
+// Input implements Bank.
 func (SoC) Input(pin uint8, p Polarity) Input { return NewPin(pin, p).Input() }
 
 // State implements Bank.
@@ -69,9 +69,11 @@ func (p BCM283xPin) Output() BCM283xOutputPin {
 	return out
 }
 
-// Input makes the pin an input. It does not change the pull of the pin.
+// Input makes the pin an input without a pull.
 func (p BCM283xPin) Input() BCM283xInputPin {
-	bcm283x.SetFunction(uint8(p&^activeLow), bcm283x.FunctionInput)
+	pin := uint8(p &^ activeLow)
+	bcm283x.SetFunction(pin, bcm283x.FunctionInput)
+	bcm283x.SetPull(pin, bcm283x.PullNone)
 	return BCM283xInputPin(p)
 }
 

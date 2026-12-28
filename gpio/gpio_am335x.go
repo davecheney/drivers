@@ -40,7 +40,7 @@ func (b SoC) Pins() int { return pins }
 // Output implements Bank.
 func (b SoC) Output(pin uint8, p Polarity) Output { return b.pin(pin, p).Output() }
 
-// Input implements Bank. It does not change the pull of the pin.
+// Input implements Bank.
 func (b SoC) Input(pin uint8, p Polarity) Input { return b.pin(pin, p).Input() }
 
 // State implements Bank.
@@ -99,7 +99,7 @@ func (p AM335xPin) Output() AM335xOutputPin {
 	return out
 }
 
-// Input makes the pin an input. It turns on the clock of the bank, and does not change the pull of the pin.
+// Input makes the pin an input without a pull. It turns on the clock of the bank.
 func (p AM335xPin) Input() AM335xInputPin {
 	enableBank(uint8(p >> 5 & 3))
 	in := AM335xInputPin(p)
@@ -156,6 +156,7 @@ type AM335xInputPin uint8
 
 func (p AM335xInputPin) setup() {
 	registers(uint8(p) >> 5 & 3).OE.SetBits(1 << (p & 31))
+	am335x.DisablePull(uint8(p) &^ activeLow)
 	am335x.SetFunction(uint8(p)&^activeLow, am335x.FunctionGPIO)
 }
 
