@@ -5,21 +5,21 @@ package tmp102 // import "tinygo.org/x/drivers/tmp102"
 
 import "tinygo.org/x/drivers/i2c"
 
-// Device is a sensor. It measures continuously and needs no setup.
-type Device struct {
+// Driver operates a sensor. The sensor measures continuously and needs no setup.
+type Driver struct {
 	Conn i2c.Conn // the address is from 0x48 to 0x4B, up to 400 kHz
 
 	buf [2]byte
 }
 
 // Connected reports whether the sensor responds and has its default configuration.
-func (d *Device) Connected() bool {
+func (d *Driver) Connected() bool {
 	err := i2c.ReadRegister(&d.Conn, RegConfiguration, d.buf[:])
 	return err == nil && d.buf == [2]byte{0x60, 0xA0}
 }
 
 // ReadTemperature returns the temperature in thousandths of a degree Celsius.
-func (d *Device) ReadTemperature() (int32, error) {
+func (d *Driver) ReadTemperature() (int32, error) {
 	if err := i2c.ReadRegister(&d.Conn, RegTemperature, d.buf[:]); err != nil {
 		return 0, err
 	}

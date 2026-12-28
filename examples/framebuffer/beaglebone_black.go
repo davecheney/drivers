@@ -10,7 +10,7 @@ import (
 	"tinygo.org/x/drivers/tda19988"
 )
 
-var hdmi = &tda19988.Device{Bus: i2c.NewAM335x(0, 400_000)}
+var hdmi = &tda19988.Driver{Bus: i2c.NewAM335x(0, 400_000)}
 
 func main() {
 	mode := framebuffer.Mode1280x720

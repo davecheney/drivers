@@ -23,7 +23,7 @@ func (s *sensor) Transfer(address uint8, prefix, w, r []byte) error {
 
 func TestDevice(t *testing.T) {
 	bus := &sensor{regs: map[byte][2]byte{RegConfiguration: {0x60, 0xA0}}}
-	d := &Device{Conn: i2c.Conn{Bus: bus, Address: Address}}
+	d := &Driver{Conn: i2c.Conn{Bus: bus, Address: Address}}
 	if !d.Connected() {
 		t.Error("Connected returned false")
 	}

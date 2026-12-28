@@ -103,7 +103,7 @@ func (c *controller) data(b byte) {
 }
 
 // lit returns whether a person sees the pixel on. The panel is wired for Rotation0.
-func (c *controller) lit(d *Device, x, y int16) bool {
+func (c *controller) lit(d *Driver, x, y int16) bool {
 	last := int(d.columns()) - 1
 	segment, com := last-int(x+d.ColumnOffset), int(d.Height-1-y)
 	column, row := segment, com
@@ -177,7 +177,7 @@ var connections = map[string]func(c *controller) Conn{
 	},
 }
 
-func check(t *testing.T, c *controller, d *Device, want func(x, y int16) bool) {
+func check(t *testing.T, c *controller, d *Driver, want func(x, y int16) bool) {
 	t.Helper()
 	w, h := d.Size()
 	for y := int16(0); y < h; y++ {
@@ -196,7 +196,7 @@ func TestDisplay(t *testing.T) {
 			for _, rotation := range []drivers.Rotation{drivers.Rotation0, drivers.Rotation180} {
 				c := newController(t)
 				c.sh1106 = size[3] != 0
-				d := &Device{Conn: connect(c), Width: size[0], Height: size[1], ColumnOffset: size[2], Rotation: rotation, SH1106: c.sh1106}
+				d := &Driver{Conn: connect(c), Width: size[0], Height: size[1], ColumnOffset: size[2], Rotation: rotation, SH1106: c.sh1106}
 				d.Buffer = make([]byte, int(size[0])*int(size[1])/8)
 				if size[0] == 0 {
 					d.Buffer = make([]byte, 128*64/8)
@@ -238,7 +238,7 @@ func TestDisplay(t *testing.T) {
 func TestErrors(t *testing.T) {
 	for name, connect := range connections {
 		c := newController(t)
-		d := &Device{Conn: connect(c), Buffer: make([]byte, 128*64/8)}
+		d := &Driver{Conn: connect(c), Buffer: make([]byte, 128*64/8)}
 		if err := d.Start(); err != nil {
 			t.Fatal(err)
 		}
@@ -257,12 +257,12 @@ func TestErrors(t *testing.T) {
 		}
 	}
 	for _, size := range [][3]int16{{129, 64, 0}, {128, 65, 0}, {128, 20, 0}, {128, 8, 0}, {-1, 64, 0}, {72, 40, 57}, {72, 40, -1}} {
-		d := &Device{Conn: connections["I2C"](newController(t)), Width: size[0], Height: size[1], ColumnOffset: size[2]}
+		d := &Driver{Conn: connections["I2C"](newController(t)), Width: size[0], Height: size[1], ColumnOffset: size[2]}
 		if err := d.Start(); err != errSize {
 			t.Errorf("%v: %v", size, err)
 		}
 	}
-	d := &Device{Conn: connections["I2C"](newController(t)), Buffer: make([]byte, 128*64/8-1)}
+	d := &Driver{Conn: connections["I2C"](newController(t)), Buffer: make([]byte, 128*64/8-1)}
 	if err := d.Start(); err != errBufferSize {
 		t.Errorf("short buffer: %v", err)
 	}
@@ -270,7 +270,7 @@ func TestErrors(t *testing.T) {
 
 func TestDraw(t *testing.T) {
 	c := newController(t)
-	d := &Device{Conn: connections["I2C"](c), Buffer: make([]byte, 128*64/8)}
+	d := &Driver{Conn: connections["I2C"](c), Buffer: make([]byte, 128*64/8)}
 	if err := d.Start(); err != nil {
 		t.Fatal(err)
 	}

@@ -251,7 +251,7 @@ func TestStart(t *testing.T) {
 	for _, length := range []int{399344, 64, 0x8000, 0x8000 + 4, 100001, 100002, 100003, 512<<10 - 64} {
 		firmware := testFirmware(length)
 		c := newChip(firmware, testPacked)
-		d := &Device{Controller: c, Power: c, Firmware: firmware, Settings: []byte(testSettings)}
+		d := &Driver{Controller: c, Power: c, Firmware: firmware, Settings: []byte(testSettings)}
 		for range 2 {
 			if err := d.Start(); err != nil {
 				t.Errorf("%d bytes: %v", length, err)
@@ -298,22 +298,22 @@ func TestWrite(t *testing.T) {
 
 func TestStartErrors(t *testing.T) {
 	for name, test := range map[string]struct {
-		change func(c *chip, d *Device)
+		change func(c *chip, d *Driver)
 		want   error
 	}{
-		"other chip":  {func(c *chip, d *Device) { c.id = 0x1541a9af }, errChip},
-		"no clock":    {func(c *chip, d *Device) { c.noClock = true }, errClock},
-		"large":       {func(c *chip, d *Device) { d.Firmware = make([]byte, 512<<10-63) }, errSize},
-		"incorrect":   {func(c *chip, d *Device) { d.Firmware = testFirmware(100)[1:] }, errFirmware},
-		"memory core": {func(c *chip, d *Device) { c.broken = 0x18104000 }, errCore},
-		"radio core":  {func(c *chip, d *Device) { c.broken = 0x18101000 }, errCore},
-		"no settings": {func(c *chip, d *Device) { d.Settings = nil }, errFirmware},
+		"other chip":  {func(c *chip, d *Driver) { c.id = 0x1541a9af }, errChip},
+		"no clock":    {func(c *chip, d *Driver) { c.noClock = true }, errClock},
+		"large":       {func(c *chip, d *Driver) { d.Firmware = make([]byte, 512<<10-63) }, errSize},
+		"incorrect":   {func(c *chip, d *Driver) { d.Firmware = testFirmware(100)[1:] }, errFirmware},
+		"memory core": {func(c *chip, d *Driver) { c.broken = 0x18104000 }, errCore},
+		"radio core":  {func(c *chip, d *Driver) { c.broken = 0x18101000 }, errCore},
+		"no settings": {func(c *chip, d *Driver) { d.Settings = nil }, errFirmware},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			firmware := testFirmware(1000)
 			c := newChip(firmware, testPacked)
-			d := &Device{Controller: c, Power: c, Firmware: firmware, Settings: []byte(testSettings)}
+			d := &Driver{Controller: c, Power: c, Firmware: firmware, Settings: []byte(testSettings)}
 			test.change(c, d)
 			if err := d.Start(); err != test.want {
 				t.Errorf("%v, want %v", err, test.want)
@@ -329,7 +329,7 @@ func TestStartBusErrors(t *testing.T) {
 	for n := 10; ; n++ { // Open repeats the first commands
 		c := newChip(firmware, testPacked)
 		c.sendError = n
-		d := &Device{Controller: c, Power: c, Firmware: firmware, Settings: []byte(testSettings)}
+		d := &Driver{Controller: c, Power: c, Firmware: firmware, Settings: []byte(testSettings)}
 		err := d.Start()
 		if err == nil {
 			if n < 60 {

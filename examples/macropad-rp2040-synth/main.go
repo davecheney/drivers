@@ -37,7 +37,7 @@ var (
 
 	noteNames = [numKeys]string{"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"}
 
-	screen = &ssd1306.Device{
+	screen = &ssd1306.Driver{
 		Conn: &ssd1306.SPI{
 			Conn: spi.Conn{
 				Bus:       spi.NewPL022(rp.SPI1, 26, 27, spi.NoPin),

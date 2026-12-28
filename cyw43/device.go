@@ -22,8 +22,8 @@ type output = interface {
 	Set(active bool)
 }
 
-// Device is a BCM43430.
-type Device struct {
+// Driver operates a BCM43430.
+type Driver struct {
 	Controller sdhcd.Controller
 	Power      output // WL_ON
 
@@ -79,7 +79,7 @@ const (
 )
 
 // Start switches the power off and on, and starts the firmware. It waits for up to 6 seconds.
-func (d *Device) Start() error {
+func (d *Driver) Start() error {
 	d.Power.Set(false)
 	time.Sleep(10 * time.Millisecond)
 	d.Power.Set(true)

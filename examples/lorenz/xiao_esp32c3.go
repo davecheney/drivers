@@ -16,7 +16,7 @@ const maxTrail = 1000
 var (
 	bus i2c.Bus = i2c.NewESP32C3(6, 7, 400_000)
 
-	display = &ssd1306.Device{
+	display = &ssd1306.Driver{
 		Conn:   &ssd1306.I2C{Bus: bus, Address: ssd1306.Address_128_32},
 		Buffer: make([]byte, 128*64/8),
 	}

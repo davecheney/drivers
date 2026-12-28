@@ -12,7 +12,7 @@ import (
 var (
 	bus i2c.Bus = i2c.NewRP2040(rp.I2C0, 4, 5, 400_000)
 
-	thermo = &tmp102.Device{Conn: i2c.Conn{Bus: bus, Address: tmp102.Address}}
+	thermo = &tmp102.Driver{Conn: i2c.Conn{Bus: bus, Address: tmp102.Address}}
 )
 
 func main() {

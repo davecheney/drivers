@@ -72,7 +72,7 @@ var (
 	led0 = (*led)(unsafe.Pointer(uintptr(0x40028000)))
 
 	screen  = &panel{}
-	display = &st7735.Device{
+	display = &st7735.Driver{
 		Conn: spi.Conn{Bus: screen, Frequency: 8_000_000},
 		DC:   dataPin{screen},
 	}

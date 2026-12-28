@@ -1,6 +1,6 @@
 # ST7735 driver
 
-Many displays use the ST7735 chip, and there are several versions (ST7735B, ST7735R and ST7735S). Two displays that look identical can need different settings. Set these fields of `st7735.Device`:
+Many displays use the ST7735 chip, and there are several versions (ST7735B, ST7735R and ST7735S). Two displays that look identical can need different settings. Set these fields of `st7735.Driver`:
 
 | Problem | Field |
 |---|---|

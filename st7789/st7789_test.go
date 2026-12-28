@@ -14,10 +14,10 @@ import (
 
 var red = color.RGBA{R: 255, A: 255}
 
-func start[T Color](t *testing.T, set func(d *DeviceOf[T])) (*paneltest.Panel, *DeviceOf[T]) {
+func start[T Color](t *testing.T, set func(d *DriverOf[T])) (*paneltest.Panel, *DriverOf[T]) {
 	t.Helper()
 	p := paneltest.New(t, 240, 320)
-	d := &DeviceOf[T]{Conn: p.Conn(), DC: p.DC(), Reset: p.Reset(), Backlight: p.Backlight()}
+	d := &DriverOf[T]{Conn: p.Conn(), DC: p.DC(), Reset: p.Reset(), Backlight: p.Backlight()}
 	set(d)
 	p.Mode = d.Mode
 	if err := d.Start(); err != nil {
@@ -37,19 +37,19 @@ func TestStart(t *testing.T) {
 	}
 	for _, test := range []struct {
 		name          string
-		set           func(d *Device)
+		set           func(d *Driver)
 		w, h          int16
 		log           []byte
 		madctl, rate  byte
 		back, front   byte
 		light, resets int
 	}{
-		{"default", func(d *Device) {}, 240, 240, setup(INVON), 0, 0x0f, 8, 8, 1, 1},
-		{"rotated", func(d *Device) { d.Height, d.Rotation = 320, drivers.Rotation90 }, 320, 240, setup(INVON), 0x60, 0x0f, 8, 8, 1, 1},
-		{"colors", func(d *Device) { d.Invert, d.SwapRedBlue = true, true }, 240, 240, setup(INVOFF), 0x08, 0x0f, 8, 8, 1, 1},
-		{"timing", func(d *Device) { d.FrameRate, d.VSyncLines = FRAMERATE_111, 253 }, 240, 240, setup(INVON), 0, 1, 127, 126, 1, 1},
-		{"gamma", func(d *Device) { d.PositiveGamma, d.NegativeGamma = positive, negative }, 240, 240, setup(INVON, GMCTRP1, GMCTRN1), 0, 0x0f, 8, 8, 1, 1},
-		{"no optional pins", func(d *Device) { d.Reset, d.Backlight, d.Mode = nil, nil, spi.Mode3 }, 240, 240, setup(INVON), 0, 0x0f, 8, 8, 0, 0},
+		{"default", func(d *Driver) {}, 240, 240, setup(INVON), 0, 0x0f, 8, 8, 1, 1},
+		{"rotated", func(d *Driver) { d.Height, d.Rotation = 320, drivers.Rotation90 }, 320, 240, setup(INVON), 0x60, 0x0f, 8, 8, 1, 1},
+		{"colors", func(d *Driver) { d.Invert, d.SwapRedBlue = true, true }, 240, 240, setup(INVOFF), 0x08, 0x0f, 8, 8, 1, 1},
+		{"timing", func(d *Driver) { d.FrameRate, d.VSyncLines = FRAMERATE_111, 253 }, 240, 240, setup(INVON), 0, 1, 127, 126, 1, 1},
+		{"gamma", func(d *Driver) { d.PositiveGamma, d.NegativeGamma = positive, negative }, 240, 240, setup(INVON, GMCTRP1, GMCTRN1), 0, 0x0f, 8, 8, 1, 1},
+		{"no optional pins", func(d *Driver) { d.Reset, d.Backlight, d.Mode = nil, nil, spi.Mode3 }, 240, 240, setup(INVON), 0, 0x0f, 8, 8, 0, 0},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
@@ -82,7 +82,7 @@ func TestStart(t *testing.T) {
 
 func TestDraw(t *testing.T) {
 	t.Parallel()
-	p, d := start(t, func(d *Device) { d.RowOffset = 80 })
+	p, d := start(t, func(d *Driver) { d.RowOffset = 80 })
 
 	p.Selects, p.Writes = 0, 0
 	if err := d.FillScreen(red); err != nil {
@@ -159,7 +159,7 @@ func TestDraw(t *testing.T) {
 
 func TestRGB444(t *testing.T) {
 	t.Parallel()
-	p, d := start(t, func(d *DeviceOf[pixel.RGB444BE]) {})
+	p, d := start(t, func(d *DriverOf[pixel.RGB444BE]) {})
 	if p.Args[COLMOD][0] != 0x53 {
 		t.Errorf("COLMOD is %x", p.Args[COLMOD])
 	}
@@ -169,7 +169,7 @@ func TestRGB444(t *testing.T) {
 
 func TestScroll(t *testing.T) {
 	t.Parallel()
-	p, d := start(t, func(d *Device) { d.RowOffset = 80 })
+	p, d := start(t, func(d *Driver) { d.RowOffset = 80 })
 	for _, test := range []struct {
 		rotation     drivers.Rotation
 		area, scroll []byte
@@ -190,7 +190,7 @@ func TestScroll(t *testing.T) {
 
 func TestSync(t *testing.T) {
 	t.Parallel()
-	p, d := start(t, func(d *Device) {})
+	p, d := start(t, func(d *Driver) {})
 	if low, high := d.GetLowestScanLine(), d.GetHighestScanLine(); low != 5 || high != 164 {
 		t.Errorf("scan lines are from %d to %d", low, high)
 	}

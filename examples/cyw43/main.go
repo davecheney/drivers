@@ -17,7 +17,7 @@ var firmware []byte
 var settings []byte
 
 func main() {
-	wifi := &cyw43.Device{
+	wifi := &cyw43.Driver{
 		Controller: sdhcd.NewSDHCI(),
 		Power:      power,
 		Firmware:   firmware,

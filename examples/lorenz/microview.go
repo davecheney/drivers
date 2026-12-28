@@ -19,7 +19,7 @@ var (
 	// power enables the 3.3 V regulator of the display.
 	power = gpio.NewPin(uint8(machine.PD4), gpio.ActiveHigh).Output()
 
-	display = &ssd1306.Device{
+	display = &ssd1306.Driver{
 		Conn: &ssd1306.SPI{
 			Conn: spi.Conn{
 				Bus:       bus,

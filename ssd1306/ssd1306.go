@@ -22,9 +22,9 @@ var (
 	errSize        = errors.New("ssd1306: size is not possible")
 )
 
-// Device is a display with a frame buffer. Display shows the buffer on the panel.
+// Driver operates a display with a frame buffer. Display shows the buffer on the panel.
 // Set the exported fields before Start and do not change them after it.
-type Device struct {
+type Driver struct {
 	Conn  Conn   // an I2C or an SPI
 	Reset output // optional
 
@@ -39,7 +39,7 @@ type Device struct {
 }
 
 // Start resets the display, sets it up and clears it.
-func (d *Device) Start() error {
+func (d *Driver) Start() error {
 	if d.Width == 0 {
 		d.Width = 128
 	}
@@ -108,7 +108,7 @@ const (
 )
 
 // columns returns the width of the display memory.
-func (d *Device) columns() int16 {
+func (d *Driver) columns() int16 {
 	if d.SH1106 {
 		return 132
 	}
@@ -116,7 +116,7 @@ func (d *Device) columns() int16 {
 }
 
 // panel returns the COM pins configuration and the contrast.
-func (d *Device) panel() (pins, contrast byte) {
+func (d *Driver) panel() (pins, contrast byte) {
 	switch [2]int16{d.Width, d.Height} {
 	case [2]int16{128, 64}, [2]int16{64, 48}:
 		if d.ExternalVCC {
@@ -136,7 +136,7 @@ func (d *Device) panel() (pins, contrast byte) {
 }
 
 // Command sends a command with up to 25 bytes of data to the display.
-func (d *Device) Command(code uint8, data []byte) error {
+func (d *Driver) Command(code uint8, data []byte) error {
 	if len(data) >= len(d.cmd) {
 		return errCommand
 	}
@@ -146,12 +146,12 @@ func (d *Device) Command(code uint8, data []byte) error {
 }
 
 // commands copies the commands, because an argument of Conn.send moves to the heap.
-func (d *Device) commands(c []byte) error {
+func (d *Driver) commands(c []byte) error {
 	return d.Conn.send(d.cmd[:copy(d.cmd[:], c)], nil)
 }
 
 // Display sends the frame buffer to the panel.
-func (d *Device) Display() error {
+func (d *Driver) Display() error {
 	first := d.ColumnOffset
 	if d.Rotation == drivers.Rotation180 {
 		first = d.columns() - d.Width - d.ColumnOffset // the columns are in reverse order
@@ -173,19 +173,19 @@ func (d *Device) Display() error {
 }
 
 // ClearBuffer clears the frame buffer.
-func (d *Device) ClearBuffer() {
+func (d *Driver) ClearBuffer() {
 	clear(d.Buffer)
 }
 
 // ClearDisplay clears the frame buffer and the panel.
-func (d *Device) ClearDisplay() error {
+func (d *Driver) ClearDisplay() error {
 	d.ClearBuffer()
 	return d.Display()
 }
 
 // SetPixel sets a pixel in the frame buffer. Black is off, and all other colors are on.
 // It ignores a position outside the display.
-func (d *Device) SetPixel(x, y int16, c color.RGBA) {
+func (d *Driver) SetPixel(x, y int16, c color.RGBA) {
 	if x < 0 || x >= d.Width || y < 0 || y >= d.Height {
 		return
 	}
@@ -198,7 +198,7 @@ func (d *Device) SetPixel(x, y int16, c color.RGBA) {
 }
 
 // GetPixel returns whether a pixel is on in the frame buffer.
-func (d *Device) GetPixel(x, y int16) bool {
+func (d *Driver) GetPixel(x, y int16) bool {
 	if x < 0 || x >= d.Width || y < 0 || y >= d.Height {
 		return false
 	}
@@ -206,7 +206,7 @@ func (d *Device) GetPixel(x, y int16) bool {
 }
 
 // SetBuffer copies buffer to the frame buffer.
-func (d *Device) SetBuffer(buffer []byte) error {
+func (d *Driver) SetBuffer(buffer []byte) error {
 	if len(buffer) != len(d.Buffer) {
 		return errBufferSize
 	}
@@ -215,17 +215,17 @@ func (d *Device) SetBuffer(buffer []byte) error {
 }
 
 // GetBuffer returns the frame buffer. Each byte has 8 pixels of one column, and bit 0 is the top one.
-func (d *Device) GetBuffer() []byte {
+func (d *Driver) GetBuffer() []byte {
 	return d.Buffer
 }
 
 // Size returns the size of the display.
-func (d *Device) Size() (w, h int16) {
+func (d *Driver) Size() (w, h int16) {
 	return d.Width, d.Height
 }
 
 // DrawBitmap copies the bitmap to the frame buffer.
-func (d *Device) DrawBitmap(x, y int16, bitmap pixel.Image[pixel.Monochrome]) error {
+func (d *Driver) DrawBitmap(x, y int16, bitmap pixel.Image[pixel.Monochrome]) error {
 	width, height := bitmap.Size()
 	if !d.contains(x, y, width, height) {
 		return errOutOfBounds
@@ -239,7 +239,7 @@ func (d *Device) DrawBitmap(x, y int16, bitmap pixel.Image[pixel.Monochrome]) er
 }
 
 // FillRectangle fills a rectangle in the frame buffer.
-func (d *Device) FillRectangle(x, y, width, height int16, c color.RGBA) error {
+func (d *Driver) FillRectangle(x, y, width, height int16, c color.RGBA) error {
 	if !d.contains(x, y, int(width), int(height)) {
 		return errOutOfBounds
 	}
@@ -251,14 +251,14 @@ func (d *Device) FillRectangle(x, y, width, height int16, c color.RGBA) error {
 	return nil
 }
 
-func (d *Device) contains(x, y int16, width, height int) bool {
+func (d *Driver) contains(x, y int16, width, height int) bool {
 	return x >= 0 && y >= 0 && width > 0 && height > 0 &&
 		int(x)+width <= int(d.Width) && int(y)+height <= int(d.Height)
 }
 
 // SetRotation changes the rotation of the display. Call Display after it, because the
 // panel does not change the pixels that it already has.
-func (d *Device) SetRotation(rotation drivers.Rotation) error {
+func (d *Driver) SetRotation(rotation drivers.Rotation) error {
 	segments, scan := byte(SEGREMAP|1), byte(COMSCANDEC)
 	switch rotation {
 	case drivers.Rotation0:
@@ -273,7 +273,7 @@ func (d *Device) SetRotation(rotation drivers.Rotation) error {
 }
 
 // Sleep turns the panel off or on. The display memory does not change.
-func (d *Device) Sleep(sleepEnabled bool) error {
+func (d *Driver) Sleep(sleepEnabled bool) error {
 	code := uint8(DISPLAYON)
 	if sleepEnabled {
 		code = DISPLAYOFF

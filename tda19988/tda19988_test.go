@@ -54,7 +54,7 @@ func newChip() *chip {
 
 func TestStart(t *testing.T) {
 	c := newChip()
-	d := &Device{Bus: c}
+	d := &Driver{Bus: c}
 	if err := d.Start(framebuffer.Mode1280x720); err != nil {
 		t.Fatal(err)
 	}
@@ -92,14 +92,14 @@ func TestStart(t *testing.T) {
 func TestStartOtherChip(t *testing.T) {
 	c := newChip()
 	c.pages[0][regVersionHigh] = 2
-	if err := (&Device{Bus: c}).Start(framebuffer.Mode1280x720); err != errChip {
+	if err := (&Driver{Bus: c}).Start(framebuffer.Mode1280x720); err != errChip {
 		t.Errorf("error is %v", err)
 	}
 }
 
 func TestEDID(t *testing.T) {
 	c := newChip()
-	d := &Device{Bus: c}
+	d := &Driver{Bus: c}
 	if connected, err := d.Connected(); !connected || err != nil {
 		t.Errorf("Connected() = %v, %v", connected, err)
 	}

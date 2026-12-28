@@ -32,7 +32,7 @@ const frameDelay = 20 * time.Millisecond
 var (
 	white = color.RGBA{R: 255, G: 255, B: 255, A: 255}
 
-	display = &ssd1306.Device{
+	display = &ssd1306.Driver{
 		Conn: &ssd1306.SPI{
 			Conn: spi.Conn{
 				Bus:       spi.NewPL022(rp.SPI1, 26, 27, spi.NoPin),

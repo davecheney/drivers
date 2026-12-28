@@ -10,9 +10,9 @@ import (
 	"tinygo.org/x/drivers/pixel"
 )
 
-func newPanel[T Color](t *testing.T) (*paneltest.Panel, *DeviceOf[T]) {
+func newPanel[T Color](t *testing.T) (*paneltest.Panel, *DriverOf[T]) {
 	p := paneltest.New(t, 162, 162)
-	return p, &DeviceOf[T]{Conn: p.Conn(), DC: p.DC(), Reset: p.Reset(), Backlight: p.Backlight()}
+	return p, &DriverOf[T]{Conn: p.Conn(), DC: p.DC(), Reset: p.Reset(), Backlight: p.Backlight()}
 }
 
 var red = color.RGBA{R: 255, A: 255}
@@ -20,16 +20,16 @@ var red = color.RGBA{R: 255, A: 255}
 func TestStart(t *testing.T) {
 	for _, test := range []struct {
 		name           string
-		set            func(d *Device)
+		set            func(d *Driver)
 		w, h           int16
 		invert, madctl byte
 	}{
-		{"default", func(d *Device) {}, 128, 160, INVOFF, 0xc0},
-		{"mini", func(d *Device) { d.Model = MINI80x160 }, 80, 160, INVON, 0xc8},
-		{"size", func(d *Device) { d.Width, d.Height = 100, 90 }, 100, 90, INVOFF, 0xc0},
-		{"rotated", func(d *Device) { d.Rotation = drivers.Rotation90 }, 160, 128, INVOFF, 0xa0},
-		{"reversed", func(d *Device) { d.Invert, d.SwapRedBlue = true, true }, 128, 160, INVON, 0xc8},
-		{"no optional pins", func(d *Device) { d.Reset, d.Backlight = nil, nil }, 128, 160, INVOFF, 0xc0},
+		{"default", func(d *Driver) {}, 128, 160, INVOFF, 0xc0},
+		{"mini", func(d *Driver) { d.Model = MINI80x160 }, 80, 160, INVON, 0xc8},
+		{"size", func(d *Driver) { d.Width, d.Height = 100, 90 }, 100, 90, INVOFF, 0xc0},
+		{"rotated", func(d *Driver) { d.Rotation = drivers.Rotation90 }, 160, 128, INVOFF, 0xa0},
+		{"reversed", func(d *Driver) { d.Invert, d.SwapRedBlue = true, true }, 128, 160, INVON, 0xc8},
+		{"no optional pins", func(d *Driver) { d.Reset, d.Backlight = nil, nil }, 128, 160, INVOFF, 0xc0},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()

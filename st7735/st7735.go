@@ -38,12 +38,12 @@ type output = interface {
 	Set(active bool)
 }
 
-// Device is a display with 16 bits per pixel.
-type Device = DeviceOf[pixel.RGB565BE]
+// Driver operates a display with 16 bits per pixel.
+type Driver = DriverOf[pixel.RGB565BE]
 
-// DeviceOf is a display with a selectable pixel format.
+// DriverOf operates a display with a selectable pixel format.
 // Set the exported fields before Start and do not change them after it.
-type DeviceOf[T Color] struct {
+type DriverOf[T Color] struct {
 	Conn      spi.Conn // the maximum write frequency is 15 MHz
 	DC        output   // active for data, inactive for commands
 	Reset     output   // optional
@@ -93,7 +93,7 @@ var (
 )
 
 // Start resets the display and sets it up. It sleeps for more than one second.
-func (d *DeviceOf[T]) Start() error {
+func (d *DriverOf[T]) Start() error {
 	if d.Width == 0 {
 		d.Width = 128
 		if d.Model == MINI80x160 {
@@ -140,7 +140,7 @@ func (d *DeviceOf[T]) Start() error {
 	return nil
 }
 
-func (d *DeviceOf[T]) setup(table []byte) error {
+func (d *DriverOf[T]) setup(table []byte) error {
 	for len(table) > 0 {
 		command, delay, end := table[0], table[1], 3+int(table[2])
 		if err := d.Command(command, table[3:end]); err != nil {
@@ -158,19 +158,19 @@ func bitsPerPixel[T Color]() int {
 }
 
 type command[T Color] struct {
-	d    *DeviceOf[T]
+	d    *DriverOf[T]
 	code uint8
 	data []byte
 }
 
 // Command sends a command and its data to the display.
-func (d *DeviceOf[T]) Command(code uint8, data []byte) error {
+func (d *DriverOf[T]) Command(code uint8, data []byte) error {
 	return spi.Do(&d.Conn, spi.Mode0, command[T]{d, code, data}, func(tx spi.Tx, c command[T]) error {
 		return c.d.command(tx, c.code, c.data)
 	})
 }
 
-func (d *DeviceOf[T]) command(tx spi.Tx, code uint8, data []byte) error {
+func (d *DriverOf[T]) command(tx spi.Tx, code uint8, data []byte) error {
 	d.DC.Set(false)
 	d.code[0] = code
 	if err := tx.Write(d.code[:]); err != nil {
@@ -181,14 +181,14 @@ func (d *DeviceOf[T]) command(tx spi.Tx, code uint8, data []byte) error {
 }
 
 type window[T Color] struct {
-	d          *DeviceOf[T]
+	d          *DriverOf[T]
 	x, y, w, h int16
 	data       []byte
 	repeat     int // number of pixels to send from the line buffer if data is nil
 }
 
 // draw sends a window and its pixels in one transaction.
-func (d *DeviceOf[T]) draw(w window[T]) error {
+func (d *DriverOf[T]) draw(w window[T]) error {
 	return spi.Do(&d.Conn, spi.Mode0, w, func(tx spi.Tx, w window[T]) error {
 		d := w.d
 		if err := d.setWindow(tx, w.x, w.y, w.w, w.h); err != nil {
@@ -209,7 +209,7 @@ func (d *DeviceOf[T]) draw(w window[T]) error {
 }
 
 // setWindow selects the rectangle that the next RAMWR fills.
-func (d *DeviceOf[T]) setWindow(tx spi.Tx, x, y, w, h int16) error {
+func (d *DriverOf[T]) setWindow(tx spi.Tx, x, y, w, h int16) error {
 	if d.portrait() {
 		x += d.ColumnOffset
 		y += d.RowOffset
@@ -225,23 +225,23 @@ func (d *DeviceOf[T]) setWindow(tx spi.Tx, x, y, w, h int16) error {
 	return d.command(tx, RASET, d.buf[:])
 }
 
-func (d *DeviceOf[T]) setRange(start, length int16) {
+func (d *DriverOf[T]) setRange(start, length int16) {
 	end := start + length - 1
 	d.buf = [4]byte{uint8(start >> 8), uint8(start), uint8(end >> 8), uint8(end)}
 }
 
-func (d *DeviceOf[T]) portrait() bool {
+func (d *DriverOf[T]) portrait() bool {
 	return d.Rotation%2 == 0
 }
 
-func (d *DeviceOf[T]) contains(x, y, width, height int16) bool {
+func (d *DriverOf[T]) contains(x, y, width, height int16) bool {
 	w, h := d.Size()
 	return x >= 0 && y >= 0 && width > 0 && height > 0 &&
 		int(x)+int(width) <= int(w) && int(y)+int(height) <= int(h)
 }
 
 // Size returns the current size of the display.
-func (d *DeviceOf[T]) Size() (w, h int16) {
+func (d *DriverOf[T]) Size() (w, h int16) {
 	if d.portrait() {
 		return d.Width, d.Height
 	}
@@ -249,17 +249,17 @@ func (d *DeviceOf[T]) Size() (w, h int16) {
 }
 
 // Display does nothing, because the driver has no frame buffer.
-func (d *DeviceOf[T]) Display() error {
+func (d *DriverOf[T]) Display() error {
 	return nil
 }
 
 // SetPixel sets a pixel. It ignores a position outside the display.
-func (d *DeviceOf[T]) SetPixel(x, y int16, c color.RGBA) {
+func (d *DriverOf[T]) SetPixel(x, y int16, c color.RGBA) {
 	d.FillRectangle(x, y, 1, 1, c)
 }
 
 // FillRectangle fills a rectangle with a color.
-func (d *DeviceOf[T]) FillRectangle(x, y, width, height int16, c color.RGBA) error {
+func (d *DriverOf[T]) FillRectangle(x, y, width, height int16, c color.RGBA) error {
 	if !d.contains(x, y, width, height) {
 		return errOutOfBounds
 	}
@@ -268,7 +268,7 @@ func (d *DeviceOf[T]) FillRectangle(x, y, width, height int16, c color.RGBA) err
 }
 
 // FillRectangleWithBuffer fills a rectangle with the colors in buffer.
-func (d *DeviceOf[T]) FillRectangleWithBuffer(x, y, width, height int16, buffer []color.RGBA) error {
+func (d *DriverOf[T]) FillRectangleWithBuffer(x, y, width, height int16, buffer []color.RGBA) error {
 	if !d.contains(x, y, width, height) {
 		return errOutOfBounds
 	}
@@ -290,7 +290,7 @@ func (d *DeviceOf[T]) FillRectangleWithBuffer(x, y, width, height int16, buffer 
 }
 
 // DrawBitmap copies the bitmap to the display. It returns after all data is sent.
-func (d *DeviceOf[T]) DrawBitmap(x, y int16, bitmap pixel.Image[T]) error {
+func (d *DriverOf[T]) DrawBitmap(x, y int16, bitmap pixel.Image[T]) error {
 	width, height := bitmap.Size()
 	if !d.contains(x, y, int16(width), int16(height)) {
 		return errOutOfBounds
@@ -299,7 +299,7 @@ func (d *DeviceOf[T]) DrawBitmap(x, y int16, bitmap pixel.Image[T]) error {
 }
 
 // DrawFastVLine draws a vertical line faster than SetPixel.
-func (d *DeviceOf[T]) DrawFastVLine(x, y0, y1 int16, c color.RGBA) error {
+func (d *DriverOf[T]) DrawFastVLine(x, y0, y1 int16, c color.RGBA) error {
 	if y0 > y1 {
 		y0, y1 = y1, y0
 	}
@@ -307,7 +307,7 @@ func (d *DeviceOf[T]) DrawFastVLine(x, y0, y1 int16, c color.RGBA) error {
 }
 
 // DrawFastHLine draws a horizontal line faster than SetPixel.
-func (d *DeviceOf[T]) DrawFastHLine(x0, x1, y int16, c color.RGBA) error {
+func (d *DriverOf[T]) DrawFastHLine(x0, x1, y int16, c color.RGBA) error {
 	if x0 > x1 {
 		x0, x1 = x1, x0
 	}
@@ -315,13 +315,13 @@ func (d *DeviceOf[T]) DrawFastHLine(x0, x1, y int16, c color.RGBA) error {
 }
 
 // FillScreen fills the display with a color.
-func (d *DeviceOf[T]) FillScreen(c color.RGBA) error {
+func (d *DriverOf[T]) FillScreen(c color.RGBA) error {
 	w, h := d.Size()
 	return d.FillRectangle(0, 0, w, h, c)
 }
 
 // SetRotation changes the rotation of the display, clockwise.
-func (d *DeviceOf[T]) SetRotation(rotation drivers.Rotation) error {
+func (d *DriverOf[T]) SetRotation(rotation drivers.Rotation) error {
 	d.Rotation = rotation % 4
 	d.buf[0] = [4]uint8{
 		drivers.Rotation0:   MADCTL_MX | MADCTL_MY,
@@ -336,7 +336,7 @@ func (d *DeviceOf[T]) SetRotation(rotation drivers.Rotation) error {
 }
 
 // EnableBacklight enables or disables the backlight.
-func (d *DeviceOf[T]) EnableBacklight(enable bool) {
+func (d *DriverOf[T]) EnableBacklight(enable bool) {
 	if d.Backlight != nil {
 		d.Backlight.Set(enable)
 	}
@@ -344,7 +344,7 @@ func (d *DeviceOf[T]) EnableBacklight(enable bool) {
 
 // Sleep sets the sleep mode of the panel. The panel uses less power and shows
 // no image, but it retains the contents of its memory.
-func (d *DeviceOf[T]) Sleep(sleepEnabled bool) error {
+func (d *DriverOf[T]) Sleep(sleepEnabled bool) error {
 	code, delay := uint8(SLPOUT), 120*time.Millisecond
 	if sleepEnabled {
 		code, delay = SLPIN, 5*time.Millisecond
@@ -355,7 +355,7 @@ func (d *DeviceOf[T]) Sleep(sleepEnabled bool) error {
 }
 
 // InvertColors inverts the colors of the display.
-func (d *DeviceOf[T]) InvertColors(invert bool) error {
+func (d *DriverOf[T]) InvertColors(invert bool) error {
 	if invert {
 		return d.Command(INVON, nil)
 	}

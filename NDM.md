@@ -1,6 +1,6 @@
 # New driver model
 
-Status: draft 40, 2026-12-28. This is the design for the `ndm` branch. The USB host code and its design are in a separate module.
+Status: draft 41, 2026-12-28. This is the design for the `ndm` branch. The USB host code and its design are in a separate module.
 
 | Package | State |
 |---|---|
@@ -61,7 +61,7 @@ These apply to the Raspberry Pi and the BeagleBone Black.
 
 **A reference to a device is a reference to a fully configured device.** The configuration is part of the value, and there is no `Configure` method.
 
-**A device is an instance of a driver.** The type of a driver is `Driver`, for example `st7789.Driver`. The code still has `st7789.Device`.
+**A device is an instance of a driver.** The type of a driver is `Driver`, for example `st7789.Driver`.
 
 A program constructs a device with a struct literal, or with a helper that returns the value.
 

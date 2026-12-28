@@ -18,8 +18,8 @@ var (
 	errEDID      = errors.New("tda19988: monitor data is not correct")
 )
 
-// Device is the transmitter. It uses the addresses 0x70 and 0x34.
-type Device struct {
+// Driver operates the transmitter. The transmitter uses the addresses 0x70 and 0x34.
+type Driver struct {
 	Bus i2c.Bus
 
 	awake bool
@@ -110,7 +110,7 @@ var portSettings = [...]setting{
 }
 
 // Start sends a picture with the timing of m. Start the display controller first.
-func (d *Device) Start(m framebuffer.Mode) error {
+func (d *Driver) Start(m framebuffer.Mode) error {
 	if err := d.wake(); err != nil {
 		return err
 	}
@@ -177,7 +177,7 @@ func timing(m framebuffer.Mode) [20]uint16 {
 }
 
 // Connected reports whether a monitor is connected.
-func (d *Device) Connected() (bool, error) {
+func (d *Driver) Connected() (bool, error) {
 	if err := d.wake(); err != nil {
 		return false, err
 	}
@@ -186,7 +186,7 @@ func (d *Device) Connected() (bool, error) {
 }
 
 // EDID reads the first block of the data that describes the monitor.
-func (d *Device) EDID(block *[128]byte) error {
+func (d *Driver) EDID(block *[128]byte) error {
 	if err := d.wake(); err != nil {
 		return err
 	}
@@ -235,7 +235,7 @@ func (d *Device) EDID(block *[128]byte) error {
 }
 
 // wake turns the HDMI part on and resets it, on the first call.
-func (d *Device) wake() error {
+func (d *Driver) wake() error {
 	if d.awake {
 		return nil
 	}
@@ -282,12 +282,12 @@ func (d *Device) wake() error {
 	return nil
 }
 
-func (d *Device) writeCEC(address, value byte) error {
+func (d *Driver) writeCEC(address, value byte) error {
 	d.buf = [2]byte{address, value}
 	return d.Bus.Transfer(addressCEC, d.buf[:], nil, nil)
 }
 
-func (d *Device) writeAll(settings []setting) error {
+func (d *Driver) writeAll(settings []setting) error {
 	for _, s := range settings {
 		if err := d.write(s.register, s.value); err != nil {
 			return err
@@ -296,7 +296,7 @@ func (d *Device) writeAll(settings []setting) error {
 	return nil
 }
 
-func (d *Device) write(r register, value byte) error {
+func (d *Driver) write(r register, value byte) error {
 	if err := d.setPage(r); err != nil {
 		return err
 	}
@@ -304,7 +304,7 @@ func (d *Device) write(r register, value byte) error {
 	return d.Bus.Transfer(addressHDMI, d.buf[:], nil, nil)
 }
 
-func (d *Device) read(r register) (byte, error) {
+func (d *Driver) read(r register) (byte, error) {
 	if err := d.setPage(r); err != nil {
 		return 0, err
 	}
@@ -314,7 +314,7 @@ func (d *Device) read(r register) (byte, error) {
 }
 
 // change clears and sets bits of a register.
-func (d *Device) change(r register, clear, set byte) error {
+func (d *Driver) change(r register, clear, set byte) error {
 	value, err := d.read(r)
 	if err != nil {
 		return err
@@ -322,7 +322,7 @@ func (d *Device) change(r register, clear, set byte) error {
 	return d.write(r, value&^clear|set)
 }
 
-func (d *Device) setPage(r register) error {
+func (d *Driver) setPage(r register) error {
 	page := int16(r >> 8)
 	if page == d.page {
 		return nil

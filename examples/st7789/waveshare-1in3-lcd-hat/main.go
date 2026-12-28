@@ -69,7 +69,7 @@ const (
 // The HAT has no MISO line.
 var bus spi.Bus = spi.NewPL022(rp.SPI1, 10, 11, spi.NoPin)
 
-var display = &st7789.Device{
+var display = &st7789.Driver{
 	Conn: spi.Conn{
 		Bus:       bus,
 		CS:        gpio.NewPin(8, gpio.ActiveLow).Output(),
@@ -196,18 +196,18 @@ func clamp(v, lo, hi int16) int16 {
 	return v
 }
 
-func drawCursor(d *st7789.Device, x, y int16, c color.RGBA) {
+func drawCursor(d *st7789.Driver, x, y int16, c color.RGBA) {
 	d.FillRectangle(x, y, cursorSize, cursorSize, c)
 }
 
-func drawFrame(d *st7789.Device, b box, c color.RGBA) {
+func drawFrame(d *st7789.Driver, b box, c color.RGBA) {
 	d.DrawFastHLine(b.x, b.x+b.w-1, b.y, c)
 	d.DrawFastHLine(b.x, b.x+b.w-1, b.y+b.h-1, c)
 	d.DrawFastVLine(b.x, b.y, b.y+b.h-1, c)
 	d.DrawFastVLine(b.x+b.w-1, b.y, b.y+b.h-1, c)
 }
 
-func drawInput(d *st7789.Device, in *input) {
+func drawInput(d *st7789.Driver, in *input) {
 	b := in.box
 	fill, text := black, in.colour
 	if in.down {

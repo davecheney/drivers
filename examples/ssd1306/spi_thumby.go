@@ -14,7 +14,7 @@ import (
 var (
 	bus spi.Bus = spi.NewPL022(rp.SPI0, 18, 19, spi.NoPin)
 
-	display = &ssd1306.Device{
+	display = &ssd1306.Driver{
 		Conn: &ssd1306.SPI{
 			Conn: spi.Conn{
 				Bus:       bus,

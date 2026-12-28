@@ -21,7 +21,7 @@ import (
 var (
 	bus spi.Bus = spi.NewPL022(rp.SPI0, 18, 19, spi.NoPin)
 
-	display = &st7735.Device{
+	display = &st7735.Driver{
 		Conn: spi.Conn{
 			Bus:       bus,
 			CS:        gpio.NewPin(17, gpio.ActiveLow).Output(),

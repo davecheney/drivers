@@ -19,7 +19,7 @@ import (
 
 var (
 	i2c0 = i2c.NewAM335x(0, 400_000)
-	hdmi = &tda19988.Device{Bus: i2c0}
+	hdmi = &tda19988.Driver{Bus: i2c0}
 )
 
 // terminal is a serial port that also writes to a screen.
