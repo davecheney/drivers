@@ -17,18 +17,18 @@ var (
 	bus spi.Bus = spi.NewATmega328P()
 
 	// power enables the 3.3 V regulator of the display.
-	power gpio.Output = gpio.NewOutput(uint8(machine.PD4), gpio.ActiveHigh)
+	power = gpio.NewPin(uint8(machine.PD4), gpio.ActiveHigh).Output()
 
 	display = &ssd1306.Device{
 		Conn: &ssd1306.SPI{
 			Conn: spi.Conn{
 				Bus:       bus,
-				CS:        gpio.NewOutput(uint8(machine.PB2), gpio.ActiveLow),
+				CS:        gpio.NewPin(uint8(machine.PB2), gpio.ActiveLow).Output(),
 				Frequency: 8_000_000,
 			},
-			DC: gpio.NewOutput(uint8(machine.PB0), gpio.ActiveHigh),
+			DC: gpio.NewPin(uint8(machine.PB0), gpio.ActiveHigh).Output(),
 		},
-		Reset:        gpio.NewOutput(uint8(machine.PD7), gpio.ActiveLow),
+		Reset:        gpio.NewPin(uint8(machine.PD7), gpio.ActiveLow).Output(),
 		Width:        64,
 		Height:       48,
 		ColumnOffset: 32,

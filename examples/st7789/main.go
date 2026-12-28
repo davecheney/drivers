@@ -25,12 +25,12 @@ var (
 	display = &st7789.Device{
 		Conn: spi.Conn{
 			Bus:       bus,
-			CS:        gpio.NewOutput(17, gpio.ActiveLow),
+			CS:        gpio.NewPin(17, gpio.ActiveLow).Output(),
 			Frequency: 8_000_000,
 		},
-		DC:        gpio.NewOutput(20, gpio.ActiveHigh),
-		Reset:     gpio.NewOutput(21, gpio.ActiveLow),
-		Backlight: gpio.NewOutput(22, gpio.ActiveHigh),
+		DC:        gpio.NewPin(20, gpio.ActiveHigh).Output(),
+		Reset:     gpio.NewPin(21, gpio.ActiveLow).Output(),
+		Backlight: gpio.NewPin(22, gpio.ActiveHigh).Output(),
 		Width:     240,
 		Height:    240,
 		RowOffset: 80,

@@ -52,7 +52,7 @@ func (c *chip) problem(format string, args ...any) {
 	}
 }
 
-// Set implements gpio.Output for the power.
+// Set operates the power.
 func (c *chip) Set(active bool) {
 	if active && !c.on {
 		c.card = map[uint32]uint8{0x09: 0, 0x0a: 0x10, 0x0b: 0, 0x1000: 0x20, 0x1001: 4, 0x1002: 0xd0, 0x1003: 2, 0x1004: 0xa6, 0x1005: 0xa9}

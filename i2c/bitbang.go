@@ -3,18 +3,26 @@ package i2c
 import (
 	"time"
 
-	"tinygo.org/x/drivers/gpio"
 	"tinygo.org/x/drivers/internal/ascii"
 )
 
+// openDrain is a configured pin on a wire that other devices can pull low too.
+type openDrain interface {
+	// Set pulls the wire low or releases it.
+	Set(low bool)
+
+	// Get reports whether this pin or a device pulls the wire low.
+	Get() (low bool)
+}
+
 // BitBang is a bus that software drives. It operates on any two pins.
 type BitBang struct {
-	sda, scl  gpio.OpenDrain
+	sda, scl  openDrain
 	frequency uint32
 }
 
 // NewBitBang returns a bus with a clock that is not faster than frequency.
-func NewBitBang(sda, scl gpio.OpenDrain, frequency uint32) *BitBang {
+func NewBitBang(sda, scl openDrain, frequency uint32) *BitBang {
 	return &BitBang{sda: sda, scl: scl, frequency: frequency}
 }
 
@@ -67,7 +75,7 @@ func (b *BitBang) transfer(address uint8, prefix, w, r []byte) error {
 }
 
 // probe sends only an address on the wires of a controller that cannot do this.
-func probe(sda, scl gpio.OpenDrain, frequency uint32, address uint8) error {
+func probe(sda, scl openDrain, frequency uint32, address uint8) error {
 	time.Sleep(10 * time.Microsecond) // the pull-ups of a chip are slow
 	b := BitBang{sda: sda, scl: scl, frequency: frequency}
 	return b.Transfer(address, nil, nil, nil)
@@ -161,7 +169,7 @@ func (b *BitBang) String() string {
 	s := ""
 	for _, wire := range [...]struct {
 		name string
-		pin  gpio.OpenDrain
+		pin  openDrain
 	}{{"SDA ", b.sda}, {"SCL ", b.scl}} {
 		if pin, ok := wire.pin.(interface{ String() string }); ok {
 			s += wire.name + pin.String() + ", "

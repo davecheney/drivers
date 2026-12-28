@@ -72,12 +72,12 @@ var bus spi.Bus = spi.NewPL022(rp.SPI1, 10, 11, spi.NoPin)
 var display = &st7789.Device{
 	Conn: spi.Conn{
 		Bus:       bus,
-		CS:        gpio.NewOutput(8, gpio.ActiveLow),
+		CS:        gpio.NewPin(8, gpio.ActiveLow).Output(),
 		Frequency: 40_000_000,
 	},
-	DC:        gpio.NewOutput(25, gpio.ActiveHigh),
-	Reset:     gpio.NewOutput(27, gpio.ActiveLow),
-	Backlight: gpio.NewOutput(24, gpio.ActiveHigh),
+	DC:        gpio.NewPin(25, gpio.ActiveHigh).Output(),
+	Reset:     gpio.NewPin(27, gpio.ActiveLow).Output(),
+	Backlight: gpio.NewPin(24, gpio.ActiveHigh).Output(),
 	Width:     240,
 	Height:    240,
 	Rotation:  drivers.Rotation90,

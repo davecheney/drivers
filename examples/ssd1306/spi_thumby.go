@@ -18,12 +18,12 @@ var (
 		Conn: &ssd1306.SPI{
 			Conn: spi.Conn{
 				Bus:       bus,
-				CS:        gpio.NewOutput(16, gpio.ActiveLow),
+				CS:        gpio.NewPin(16, gpio.ActiveLow).Output(),
 				Frequency: 10_000_000,
 			},
-			DC: gpio.NewOutput(17, gpio.ActiveHigh),
+			DC: gpio.NewPin(17, gpio.ActiveHigh).Output(),
 		},
-		Reset:        gpio.NewOutput(20, gpio.ActiveLow),
+		Reset:        gpio.NewPin(20, gpio.ActiveLow).Output(),
 		Width:        72,
 		Height:       40,
 		ColumnOffset: 28,

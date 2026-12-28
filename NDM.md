@@ -1,6 +1,6 @@
 # New driver model
 
-Status: draft 39, 2026-12-28. This is the design for the `ndm` branch. The USB host code and its design are in a separate module.
+Status: draft 40, 2026-12-28. This is the design for the `ndm` branch. The USB host code and its design are in a separate module.
 
 | Package | State |
 |---|---|
@@ -8,11 +8,11 @@ Status: draft 39, 2026-12-28. This is the design for the `ndm` branch. The USB h
 | `i2c` | RP2040 controller and a bus in software |
 | `repl` | `Output`, `SPI`, `I2C` and `Display` commands |
 | `spi` | RP2040 and ATmega328P controllers, and `Do` |
-| `st7735`, `st7789` | Use `spi.Conn` and `gpio.Output` |
+| `st7735`, `st7789` | Use `spi.Conn` and output pins |
 | `tmp102` | Uses `i2c.Conn` |
 | `ssd1306` | Uses `i2c.Conn` or `spi.Conn` |
 | `dma` | Buffers for the BCM283x |
-| `encoders` | A rotary encoder on two `gpio.Interrupt` pins |
+| `encoders` | A rotary encoder on two input pins with interrupts |
 | `sdhcd` | The SDHCI controller of the BCM283x, and the registers and data of SDIO devices. See [SDIO](#sdio) |
 | `cyw43` | Starts the firmware of the BCM43430 Wi-Fi chip. No network yet. See [SDIO](#sdio) |
 | `sdcard`, `block` | Design only, not agreed, on hold. See [Storage](#storage) |
@@ -110,8 +110,6 @@ func (b *Buffer) Invalidate(n int)
 
 ## GPIO pin
 
-**This section is a design. The code still has `NewOutput`, which defines and sets up a pin in one step.**
-
 A pin describes the properties of a GPIO pin: its bank or port, its index and its polarity. It does not operate the pin.
 
 A method configures the pin, for example `Output`, `Input` or `InputPullUp`. It returns a new value, which operates the pin in its configured state. Another call of such a method configures the pin again, and the program then uses the new value.
@@ -191,7 +189,10 @@ func (p BCM283xPin) Output() BCM283xOutputPin
 func (p FirmwarePin) Output() FirmwareOutputPin
 ```
 
+- **The types of a chip have its name.** For example, `NewPin` returns `RP2040Pin` on the Pico and `ATmega328PPin` on the ATmega328P. Only one file with `NewPin` is in a program, so the name of the function is the same on all chips.
 - **`NewPin`, `Output` and `Input` return concrete types.** The code that uses a value defines the interface that it needs. For `DC`, this is an interface with only `Set`.
+- **That interface is an alias,** `type output = interface{ Set(active bool) }`. Each package then uses the same type. With a type for each package, `examples/st7735` is 112 bytes larger.
+- **`gpio.Output` and `gpio.Input` remain for `Bank`,** because the REPL selects a pin at run time.
 - **A pin of the chip contains no pointer,** so it is not a root of the garbage collector. Only a pin of an expander contains a pointer to its device.
 - **The value that operates a pin must not be larger than a pointer.** If it is larger, its conversion to an interface at run time allocates memory.
 
@@ -214,7 +215,7 @@ I compiled a driver with one pin, and a method that only calls `Set(true)`. The 
 | The field of the driver | `pico` | `arduino` |
 |---|---|---|
 | A `machine.Pin` | 5 | 2 |
-| The result of `NewOutput`, as in the present code | 5 | 2 |
+| The result of `NewOutput`, as in the previous code | 5 | 2 |
 | The result of `NewPin(...).Output()` | 5 | 2 |
 | A pin that `Start` configures. `Start` stores the concrete result in a second field | 9 | 15 |
 | The same, and the second field is an interface | 17 | 24 |
@@ -225,7 +226,7 @@ I compiled a driver with one pin, and a method that only calls `Set(true)`. The 
 - **Two devices that share a driver decode their pins at run time.** The same occurs with `machine.Pin`, because one method operates two pins.
 - **The program for the `pico` is byte-identical** with `NewOutput` and with `NewPin(...).Output()`.
 
-`TestOutputOneStore` must check `NewPin(...).Output()` in a device. On the ATmega328P, my first version of `Output` did not have this result, because the compiler did not evaluate it.
+`TestOutputOneStore` checks the first rule for a pin in a variable and for a pin in a device. `TestPinWritesNoRegisters` checks the second rule. It compares a program that defines two pins with a program that does not. Both tests operate on all the chips that have a `NewPin`.
 
 ### Not solved
 
@@ -236,9 +237,9 @@ I compiled a driver with one pin, and a method that only calls `Set(true)`. The 
 `gpio.Bank` remains for the REPL, which selects pins at run time. `Output` and `Input` of a bank use the same setup as the methods of a pin.
 
 - **`State` reads the function and the level of a pin,** and does not change the pin. The REPL uses it to show all the pins.
-- **The AM335x has four banks of 32 pins.** `New(1)` returns bank 1, and its pin 21 is GPIO1_21 in the documents of the chip.
+- **The AM335x has four banks of 32 pins.** `New(1)` returns bank 1, and its pin 21 is GPIO1_21 in the documents of the chip. For `NewPin`, the number is 32 for each bank plus the pin, so GPIO1_21 is 53.
 - **The ESP32-C3 has one bank of 22 pins.** `State` shows the pins of the flash and the USB port as pins of another device.
-- **The Raspberry Pi 3B has two banks.** `NewFirmware` returns the second one. Its 8 lines are on a chip that only the firmware can use, so each operation is a mailbox message. The two LEDs are on lines 2 and 7.
+- **The Raspberry Pi 3B has two banks.** `NewFirmware` returns the second one. `NewFirmwarePin` returns one of its pins. Its 8 lines are on a chip that only the firmware can use, so each operation is a mailbox message. The two LEDs are on lines 2 and 7.
 - **The ATmega328P does not have a bank yet.**
 
 A logic analyser showed the correct pulses from the REPL, with the last pin as active low: GPIO17, 27, 22 and 23 of a Raspberry Pi 3B, and GP2 to GP5 of a Pico.
@@ -458,7 +459,7 @@ There are four buses:
 | `NewRP2040` | The pins that the controller can use |
 | `NewAM335x` | The fixed pins of bus 0, 1 or 2 |
 | `NewESP32C3` | Any two pins, except those of the flash and the USB port |
-| `NewBitBang` | Any two `gpio.OpenDrain` pins, on any chip |
+| `NewBitBang` | Any two pins that `OpenDrain` returns, on any chip |
 
 The controllers of the RP2040 and the AM335x cannot send an address without data. For such a transfer, these drivers use the bus in software on the same pins, and then reset the controller. Without the reset, the RP2040 controller sees a busy bus and the next transfer has a timeout.
 
@@ -1060,7 +1061,7 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 | `sdhcd` | `Controller`, `Open`, and the registers and data of a device | all |
 | `sdhcd`, `sdhci_bcm283x.go` | The controller driver | BCM2835, BCM2836, BCM2837 |
 | `cyw43` | The BCM43430 | all, with an `sdhcd.Controller` |
-| `encoders` | `Quadrature`, a rotary encoder | all, with pins that implement `gpio.Interrupt` |
+| `encoders` | `Quadrature`, a rotary encoder | all, with input pins that have `OnChange` |
 | `examples/console` | A REPL on a monitor | `beaglebone-black` |
 | `examples/gpio` | Blink | `pico` |
 | `examples/lorenz` | The Lorenz attractor | `examples/lorenz/microview.json`, on the MicroView, and `xiao-esp32c3` with an SSD1306 on I2C |
@@ -1081,7 +1082,7 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 1. `gpio` with the RP2040 output pin. This is complete.
 2. `repl` with the `Output` command. This is complete.
 3. `spi` with the RP2040 controller, a fake bus for unit tests, and a REPL command that sends bytes in one transaction.
-4. `st7735` and `st7789`, changed to use `spi.Conn` and `gpio.Output`. These are written and need the hardware checks.
+4. `st7735` and `st7789`, changed to use `spi.Conn` and output pins. These are written and need the hardware checks.
 5. `i2c` with the RP2040 controller and a bus in software, `tmp102`, and a REPL command. These are written and the controller needs the hardware checks.
 6. `ssd1306`, which connects to I2C or SPI. This is written and needs the hardware checks.
 7. `framebuffer` with the VideoCore driver. This is written and needs the hardware checks.

@@ -17,7 +17,7 @@ var (
 
 	device = &spi.Conn{
 		Bus:       bus,
-		CS:        gpio.NewOutput(17, gpio.ActiveLow),
+		CS:        gpio.NewPin(17, gpio.ActiveLow).Output(),
 		Frequency: 1_000_000,
 	}
 

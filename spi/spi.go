@@ -2,7 +2,6 @@
 package spi
 
 import (
-	"tinygo.org/x/drivers/gpio"
 	"tinygo.org/x/drivers/internal/ascii"
 )
 
@@ -38,11 +37,16 @@ type Bus interface {
 	Begin(frequency uint32, mode Mode) error
 }
 
+// output is a configured pin. Set makes its signal active or inactive.
+type output = interface {
+	Set(active bool)
+}
+
 // Conn is the connection of one device to a bus.
 type Conn struct {
 	Bus       Bus
-	CS        gpio.Output // nil if the device has no chip select
-	Frequency uint32      // maximum clock frequency in Hz
+	CS        output // nil if the device has no chip select
+	Frequency uint32 // maximum clock frequency in Hz
 }
 
 // Do makes CS active, runs fn with arg, and makes CS inactive.

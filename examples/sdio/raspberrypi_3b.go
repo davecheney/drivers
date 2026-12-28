@@ -4,4 +4,4 @@ package main
 
 import "tinygo.org/x/drivers/gpio"
 
-var power = gpio.NewFirmware().Output(1, gpio.ActiveHigh) // WL_ON
+var power = gpio.NewFirmwarePin(1, gpio.ActiveHigh).Output() // WL_ON

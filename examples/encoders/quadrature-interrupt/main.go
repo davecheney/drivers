@@ -9,8 +9,8 @@ import (
 )
 
 var knob = &encoders.Quadrature{
-	A: gpio.NewInputPullUp(18, gpio.ActiveLow),
-	B: gpio.NewInputPullUp(17, gpio.ActiveLow),
+	A: gpio.NewPin(18, gpio.ActiveLow).InputPullUp(),
+	B: gpio.NewPin(17, gpio.ActiveLow).InputPullUp(),
 }
 
 func main() {

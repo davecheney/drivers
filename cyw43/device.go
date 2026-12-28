@@ -6,7 +6,6 @@ import (
 	"errors"
 	"time"
 
-	"tinygo.org/x/drivers/gpio"
 	"tinygo.org/x/drivers/sdhcd"
 )
 
@@ -18,10 +17,15 @@ var (
 	errFirmware = errors.New("cyw43: firmware does not start")
 )
 
+// output is a configured pin. Set makes its signal active or inactive.
+type output = interface {
+	Set(active bool)
+}
+
 // Device is a BCM43430.
 type Device struct {
 	Controller sdhcd.Controller
-	Power      gpio.Output // WL_ON
+	Power      output // WL_ON
 
 	Firmware []byte // brcmfmac43430-sdio.bin of Linux
 	Settings []byte // brcmfmac43430-sdio.txt of Linux, which describes the board

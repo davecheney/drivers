@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"tinygo.org/x/drivers"
-	"tinygo.org/x/drivers/gpio"
 	"tinygo.org/x/drivers/pixel"
 	"tinygo.org/x/drivers/spi"
 )
@@ -34,16 +33,21 @@ var (
 	errBufferSize  = errors.New("st7735: buffer length does not match the rectangle size")
 )
 
+// output is a configured pin. Set makes its signal active or inactive.
+type output = interface {
+	Set(active bool)
+}
+
 // Device is a display with 16 bits per pixel.
 type Device = DeviceOf[pixel.RGB565BE]
 
 // DeviceOf is a display with a selectable pixel format.
 // Set the exported fields before Start and do not change them after it.
 type DeviceOf[T Color] struct {
-	Conn      spi.Conn    // the maximum write frequency is 15 MHz
-	DC        gpio.Output // active for data, inactive for commands
-	Reset     gpio.Output // optional
-	Backlight gpio.Output // optional
+	Conn      spi.Conn // the maximum write frequency is 15 MHz
+	DC        output   // active for data, inactive for commands
+	Reset     output   // optional
+	Backlight output   // optional
 
 	Model         Model
 	Width, Height int16 // the default is the size of the model

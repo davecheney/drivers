@@ -1,19 +1,18 @@
-// Package gpio provides pins that are fully configured values.
+// Package gpio operates the pins of a chip.
+//
+// NewPin describes a pin and writes no registers. A method such as Output
+// configures the pin, and returns a new value that operates it:
+//
+//	led := gpio.NewPin(25, gpio.ActiveHigh).Output()
+//	led.Set(true)
+//
+// Another call of such a method configures the pin again. The program must then use the new value.
 package gpio
 
-// Output is a pin that drives a signal.
+// Output is an output pin of a Bank.
 type Output interface {
 	// Set makes the signal active or inactive.
 	Set(active bool)
-}
-
-// OpenDrain is a pin on a wire that other devices can pull low too.
-type OpenDrain interface {
-	// Set pulls the wire low or releases it.
-	Set(low bool)
-
-	// Get reports whether this pin or a device pulls the wire low.
-	Get() (low bool)
 }
 
 // Polarity is the level at which a signal is active.
@@ -24,20 +23,10 @@ const (
 	ActiveLow  Polarity = true
 )
 
-// Input is a pin that reads a signal.
+// Input is an input pin of a Bank.
 type Input interface {
 	// Get reports whether the signal is active.
 	Get() (active bool)
-}
-
-// Interrupt is an input that calls a function when its signal changes.
-type Interrupt interface {
-	Input
-
-	// OnChange selects the function to call, or none if it is nil. The function runs in an
-	// interrupt handler, so it must not wait, allocate memory or use a bus.
-	// Two changes that are close together can cause one call, with the last state.
-	OnChange(handler func(active bool)) error
 }
 
 // Bank is a device that has a number of pins. The first pin is 0.

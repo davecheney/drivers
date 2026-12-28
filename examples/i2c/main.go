@@ -14,7 +14,7 @@ import (
 
 var (
 	bus0 i2c.Bus = i2c.NewRP2040(rp.I2C0, 4, 5, 100_000)
-	bus1 i2c.Bus = i2c.NewBitBang(gpio.NewOpenDrain(6), gpio.NewOpenDrain(7), 100_000)
+	bus1 i2c.Bus = i2c.NewBitBang(gpio.NewPin(6, gpio.ActiveLow).OpenDrain(), gpio.NewPin(7, gpio.ActiveLow).OpenDrain(), 100_000)
 
 	console = &repl.REPL{
 		Port: machine.Serial,

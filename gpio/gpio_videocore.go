@@ -31,14 +31,10 @@ const (
 func (Firmware) Pins() int { return firmwarePins }
 
 // Output implements Bank.
-func (Firmware) Output(pin uint8, p Polarity) Output {
-	return newFirmwarePin(pin, p, 1)
-}
+func (Firmware) Output(pin uint8, p Polarity) Output { return NewFirmwarePin(pin, p).Output() }
 
 // Input implements Bank.
-func (Firmware) Input(pin uint8, p Polarity) Input {
-	return newFirmwarePin(pin, p, 0)
-}
+func (Firmware) Input(pin uint8, p Polarity) Input { return NewFirmwarePin(pin, p).Input() }
 
 // State implements Bank.
 func (Firmware) State(pin uint8) (State, error) {
@@ -64,36 +60,39 @@ func (Firmware) State(pin uint8) (State, error) {
 // String returns the name of the bank.
 func (Firmware) String() string { return "firmware" }
 
-// FirmwarePin is a pin of the firmware. Bits 0-2 are its line, and bit 7 is set for active low.
+// FirmwarePin is a pin of the firmware that is not configured. Bits 0-2 are its line, and bit 7 is set for active low.
 type FirmwarePin uint8
 
-func newFirmwarePin(pin uint8, p Polarity, direction uint32) FirmwarePin {
-	if pin >= firmwarePins {
+// NewFirmwarePin returns a pin and sends no message to the firmware. It panics if the pin does not exist.
+func NewFirmwarePin(line uint8, p Polarity) FirmwarePin {
+	if line >= firmwarePins {
 		panic("gpio: no such pin")
 	}
-	// The values are as for getGPIOConfig, and then the level.
-	message := [12]uint32{2: setGPIOConfig, 3: 24, 5: firstLine + uint32(pin), 6: direction}
 	if p == ActiveLow {
-		pin |= activeLow
+		line |= activeLow
+	}
+	return FirmwarePin(line)
+}
+
+// Output makes the pin an output and sets it to inactive.
+func (p FirmwarePin) Output() FirmwareOutputPin {
+	p.configure(1)
+	return FirmwareOutputPin(p)
+}
+
+// Input makes the pin an input.
+func (p FirmwarePin) Input() FirmwareInputPin {
+	p.configure(0)
+	return FirmwareInputPin(p)
+}
+
+func (p FirmwarePin) configure(direction uint32) {
+	// The values are as for getGPIOConfig, and then the level.
+	message := [12]uint32{2: setGPIOConfig, 3: 24, 5: firstLine + uint32(p&7), 6: direction}
+	if p&activeLow != 0 {
 		message[10] = 1
 	}
 	bcm.Mailbox0.Property(message[:])
-	return FirmwarePin(pin)
-}
-
-// Set implements Output.
-func (p FirmwarePin) Set(active bool) {
-	message := [8]uint32{2: setGPIOState, 3: 8, 5: firstLine + uint32(p&7)}
-	if active != (p&activeLow != 0) {
-		message[6] = 1
-	}
-	bcm.Mailbox0.Property(message[:])
-}
-
-// Get implements Input.
-func (p FirmwarePin) Get() (active bool) {
-	level, _ := firmwareLevel(uint8(p & 7))
-	return level != (p&activeLow != 0)
 }
 
 // String returns the line and the polarity.
@@ -104,6 +103,33 @@ func (p FirmwarePin) String() string {
 	}
 	return s + ", active high"
 }
+
+// FirmwareOutputPin is an output pin of the firmware.
+type FirmwareOutputPin uint8
+
+// Set implements Output.
+func (p FirmwareOutputPin) Set(active bool) {
+	message := [8]uint32{2: setGPIOState, 3: 8, 5: firstLine + uint32(p&7)}
+	if active != (p&activeLow != 0) {
+		message[6] = 1
+	}
+	bcm.Mailbox0.Property(message[:])
+}
+
+// String returns the line and the polarity.
+func (p FirmwareOutputPin) String() string { return FirmwarePin(p).String() }
+
+// FirmwareInputPin is an input pin of the firmware.
+type FirmwareInputPin uint8
+
+// Get implements Input.
+func (p FirmwareInputPin) Get() (active bool) {
+	level, _ := firmwareLevel(uint8(p & 7))
+	return level != (p&activeLow != 0)
+}
+
+// String returns the line and the polarity.
+func (p FirmwareInputPin) String() string { return FirmwarePin(p).String() }
 
 func firmwareLevel(pin uint8) (high bool, err error) {
 	message := [8]uint32{2: getGPIOState, 3: 8, 5: firstLine + uint32(pin)}

@@ -32,17 +32,10 @@ const signalGPIO = 128
 func (SoC) Pins() int { return pins }
 
 // Output implements Bank.
-func (SoC) Output(pin uint8, p Polarity) Output { return NewOutput(pin, p) }
+func (SoC) Output(pin uint8, p Polarity) Output { return NewPin(pin, p).Output() }
 
 // Input implements Bank. It does not change the pull of the pin.
-func (SoC) Input(pin uint8, p Polarity) Input {
-	in := InputPin(pin)
-	if p == ActiveLow {
-		in |= InputPin(activeLow)
-	}
-	in.setup()
-	return in
-}
+func (SoC) Input(pin uint8, p Polarity) Input { return NewPin(pin, p).Input() }
 
 // State implements Bank. The level of an unused pin is always low.
 func (SoC) State(pin uint8) (State, error) {
@@ -79,36 +72,60 @@ func setFunction(pin uint8) {
 		esp.IO_MUX_GPIO_MCU_SEL_Msk|esp.IO_MUX_GPIO_FUN_IE, 0)
 }
 
-// OutputPin is an output pin. Bits 0-4 are the pin number, and bit 7 is set for active low.
-// It is an integer because the compiler does not reduce Set to one store for a struct.
-type OutputPin uint8
+// ESP32C3Pin is a pin that is not configured. Bits 0-4 are the pin number, and bit 7 is set for active low.
+// The types of the pins are integers because the compiler does not reduce Set to one store for a struct.
+type ESP32C3Pin uint8
 
-const activeLow OutputPin = 1 << 7
+const activeLow = 1 << 7
 
-// NewOutput enables an output pin and sets it to inactive. It panics if the pin does not exist.
-func NewOutput(offset uint8, p Polarity) OutputPin {
-	pin := OutputPin(offset)
-	if p == ActiveLow {
-		pin |= activeLow
-	}
-	pin.setup()
-	return pin
-}
-
-// setup is separate from NewOutput because a branch on the setup in NewOutput
-// prevents evaluation of the pin at compile time.
-func (p OutputPin) setup() {
-	offset := uint8(p &^ activeLow)
-	if offset >= pins {
+// NewPin returns a pin and writes no registers. It panics if the pin does not exist.
+func NewPin(number uint8, p Polarity) ESP32C3Pin {
+	if number >= pins {
 		panic("gpio: no such pin")
 	}
+	if p == ActiveLow {
+		number |= activeLow
+	}
+	return ESP32C3Pin(number)
+}
+
+// Output makes the pin an output and sets it to inactive.
+func (p ESP32C3Pin) Output() ESP32C3OutputPin {
+	out := ESP32C3OutputPin(p)
+	out.setup()
+	return out
+}
+
+// Input makes the pin an input. It does not change the pull of the pin.
+func (p ESP32C3Pin) Input() ESP32C3InputPin {
+	in := ESP32C3InputPin(p)
+	in.setup()
+	return in
+}
+
+// String returns the pin number and the polarity.
+func (p ESP32C3Pin) String() string {
+	s := "GPIO" + ascii.Itoa(int(p&^activeLow))
+	if p&activeLow != 0 {
+		return s + ", active low"
+	}
+	return s + ", active high"
+}
+
+// ESP32C3OutputPin is an output pin.
+type ESP32C3OutputPin uint8
+
+// setup is separate from Output because a branch on the setup in Output
+// prevents evaluation of the pin at compile time.
+func (p ESP32C3OutputPin) setup() {
+	offset := uint8(p &^ activeLow)
 	p.Set(false)
 	esp.GPIO.ENABLE_W1TS.Set(1 << offset)
 	setFunction(offset)
 }
 
 // Set implements Output.
-func (p OutputPin) Set(active bool) {
+func (p ESP32C3OutputPin) Set(active bool) {
 	mask := uint32(1) << (p & 31)
 	if active != (p&activeLow != 0) {
 		esp.GPIO.OUT_W1TS.Set(mask)
@@ -118,30 +135,21 @@ func (p OutputPin) Set(active bool) {
 }
 
 // String returns the pin number and the polarity.
-func (p OutputPin) String() string {
-	s := "GPIO" + ascii.Itoa(int(p&^activeLow))
-	if p&activeLow != 0 {
-		return s + ", active low"
-	}
-	return s + ", active high"
-}
+func (p ESP32C3OutputPin) String() string { return ESP32C3Pin(p).String() }
 
-// InputPin is an input pin, with the same bits as OutputPin.
-type InputPin uint8
+// ESP32C3InputPin is an input pin.
+type ESP32C3InputPin uint8
 
-func (p InputPin) setup() {
-	offset := uint8(p &^ InputPin(activeLow))
-	if offset >= pins {
-		panic("gpio: no such pin")
-	}
+func (p ESP32C3InputPin) setup() {
+	offset := uint8(p &^ activeLow)
 	esp.GPIO.ENABLE_W1TC.Set(1 << offset)
 	setFunction(offset)
 }
 
 // Get implements Input.
-func (p InputPin) Get() (active bool) {
-	return esp.GPIO.IN.HasBits(1<<(p&31)) != (p&InputPin(activeLow) != 0)
+func (p ESP32C3InputPin) Get() (active bool) {
+	return esp.GPIO.IN.HasBits(1<<(p&31)) != (p&activeLow != 0)
 }
 
 // String returns the pin number and the polarity.
-func (p InputPin) String() string { return OutputPin(p).String() }
+func (p ESP32C3InputPin) String() string { return ESP32C3Pin(p).String() }

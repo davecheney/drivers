@@ -4,7 +4,6 @@ package paneltest
 import (
 	"testing"
 
-	"tinygo.org/x/drivers/gpio"
 	"tinygo.org/x/drivers/spi"
 )
 
@@ -61,12 +60,12 @@ func (p *Panel) Conn() spi.Conn {
 }
 
 // DC returns the pin that selects data.
-func (p *Panel) DC() gpio.Output {
+func (p *Panel) DC() pin {
 	return pin(func(active bool) { p.dc = active })
 }
 
 // Reset returns the reset pin.
-func (p *Panel) Reset() gpio.Output {
+func (p *Panel) Reset() pin {
 	return pin(func(active bool) {
 		if active {
 			p.Resets++
@@ -75,7 +74,7 @@ func (p *Panel) Reset() gpio.Output {
 }
 
 // Backlight returns the backlight pin.
-func (p *Panel) Backlight() gpio.Output {
+func (p *Panel) Backlight() pin {
 	return pin(func(active bool) { p.Light = active })
 }
 

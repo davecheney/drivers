@@ -3,13 +3,19 @@ package encoders
 
 import (
 	"sync/atomic"
-
-	"tinygo.org/x/drivers/gpio"
 )
+
+// interrupt is a configured input pin.
+type interrupt interface {
+	Get() (active bool)
+
+	// OnChange selects the function to call when the signal changes. The function runs in an interrupt handler.
+	OnChange(handler func(active bool)) error
+}
 
 // Quadrature is a rotary encoder with two switches. Exchange A and B to change its direction.
 type Quadrature struct {
-	A, B gpio.Interrupt
+	A, B interrupt
 
 	// Precision is the number of changes for each position. The default is 4.
 	Precision int

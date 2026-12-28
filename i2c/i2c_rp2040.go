@@ -83,7 +83,7 @@ func (b *RP2040) Transfer(address uint8, prefix, w, r []byte) error {
 	if total == 0 {
 		// Without its wires, the controller sees a busy bus until a reset.
 		b.started = false
-		return probe(gpio.NewOpenDrain(b.sda), gpio.NewOpenDrain(b.scl), b.frequency, address)
+		return probe(gpio.NewPin(b.sda, gpio.ActiveLow).OpenDrain(), gpio.NewPin(b.scl, gpio.ActiveLow).OpenDrain(), b.frequency, address)
 	}
 	b.regs.IC_TAR.Set(uint32(address))
 	b.regs.IC_ENABLE.Set(rp.I2C0_IC_ENABLE_ENABLE)

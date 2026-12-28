@@ -1,7 +1,6 @@
 package ssd1306
 
 import (
-	"tinygo.org/x/drivers/gpio"
 	"tinygo.org/x/drivers/i2c"
 	"tinygo.org/x/drivers/spi"
 )
@@ -32,14 +31,19 @@ func (c *I2C) send(commands, data []byte) error {
 	return i2c.WriteRegister(conn, controlData, data)
 }
 
+// output is a configured pin. Set makes its signal active or inactive.
+type output = interface {
+	Set(active bool)
+}
+
 // SPI connects a display to an SPI bus, up to 10 MHz.
 type SPI struct {
 	Conn spi.Conn
-	DC   gpio.Output // active for data, inactive for commands
+	DC   output // active for data, inactive for commands
 }
 
 type message struct {
-	dc             gpio.Output
+	dc             output
 	commands, data []byte
 }
 

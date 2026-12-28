@@ -19,7 +19,6 @@ import (
 	"time"
 	"unsafe"
 
-	"tinygo.org/x/drivers/gpio"
 	"tinygo.org/x/drivers/i2c"
 	"tinygo.org/x/drivers/internal/ascii"
 	"tinygo.org/x/drivers/repl"
@@ -66,9 +65,9 @@ func (w wire) Set(low bool) {
 func (w wire) Get() (low bool) { return shield1.set.Get()&uint32(w) == 0 }
 
 var (
-	sda gpio.OpenDrain = newWire(2)
-	scl gpio.OpenDrain = newWire(1)
-	bus i2c.Bus        = i2c.NewBitBang(sda, scl, 100_000)
+	sda = newWire(2)
+	scl = newWire(1)
+	bus = i2c.NewBitBang(sda, scl, 100_000)
 
 	led0 = (*led)(unsafe.Pointer(uintptr(0x40028000)))
 

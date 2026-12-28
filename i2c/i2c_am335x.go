@@ -131,7 +131,7 @@ func (b *AM335x) Transfer(address uint8, prefix, w, r []byte) error {
 	if written+len(r) == 0 {
 		// The controller does not have its wires until the next start.
 		b.started = false
-		return probe(gpio.New(b.sda/32).OpenDrain(b.sda%32), gpio.New(b.scl/32).OpenDrain(b.scl%32), b.frequency, address)
+		return probe(gpio.NewPin(b.sda, gpio.ActiveLow).OpenDrain(), gpio.NewPin(b.scl, gpio.ActiveLow).OpenDrain(), b.frequency, address)
 	}
 	b.regs.SA.Set(uint32(address))
 	if written != 0 {

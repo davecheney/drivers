@@ -6,7 +6,7 @@ import (
 	"tinygo.org/x/drivers/gpio"
 )
 
-var led gpio.Output = gpio.NewOutput(25, gpio.ActiveHigh)
+var led = gpio.NewPin(25, gpio.ActiveHigh).Output()
 
 func main() {
 	for {

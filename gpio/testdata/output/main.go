@@ -3,13 +3,16 @@ package main
 import "tinygo.org/x/drivers/gpio"
 
 type device struct {
-	cs gpio.Output
+	cs interface{ Set(active bool) }
 	n  int
 }
 
+// boardLED and led are as in a file for a board and a program that uses it.
+var boardLED = gpio.NewPin(bank+13, gpio.ActiveHigh)
+
 var (
-	led gpio.Output = gpio.NewOutput(13, gpio.ActiveHigh)
-	dev             = &device{cs: gpio.NewOutput(17, gpio.ActiveLow)}
+	led = boardLED.Output()
+	dev = &device{cs: gpio.NewPin(bank+17, gpio.ActiveLow).Output()}
 )
 
 //go:noinline

@@ -24,17 +24,10 @@ const pins = 30
 func (SoC) Pins() int { return pins }
 
 // Output implements Bank.
-func (SoC) Output(pin uint8, p Polarity) Output { return NewOutput(pin, p) }
+func (SoC) Output(pin uint8, p Polarity) Output { return NewPin(pin, p).Output() }
 
 // Input implements Bank. It does not change the pull of the pin.
-func (SoC) Input(pin uint8, p Polarity) Input {
-	in := InputPin(pin)
-	if p == ActiveLow {
-		in |= InputPin(activeLow)
-	}
-	in.setup()
-	return in
-}
+func (SoC) Input(pin uint8, p Polarity) Input { return NewPin(pin, p).Input() }
 
 // State implements Bank.
 func (SoC) State(pin uint8) (State, error) {
@@ -58,29 +51,67 @@ func (SoC) State(pin uint8) (State, error) {
 // String returns the name of the bank.
 func (SoC) String() string { return "RP2040" }
 
-// OutputPin is an output pin. Bits 0-4 are the pin number, and bit 7 is set for active low.
-// It is an integer because the compiler does not reduce Set to one store for a struct.
-type OutputPin uint8
+// RP2040Pin is a pin that is not configured. Bits 0-4 are the pin number, and bit 7 is set for active low.
+// The types of the pins are integers because the compiler does not reduce Set to one store for a struct.
+type RP2040Pin uint8
 
-const activeLow OutputPin = 1 << 7
+const activeLow = 1 << 7
 
-// NewOutput enables an output pin and sets it to inactive. It panics if the pin does not exist.
-func NewOutput(offset uint8, p Polarity) OutputPin {
-	pin := OutputPin(offset)
-	if p == ActiveLow {
-		pin |= activeLow
+// NewPin returns a pin and writes no registers. It panics if the pin does not exist.
+func NewPin(number uint8, p Polarity) RP2040Pin {
+	if number >= pins {
+		panic("gpio: no such pin")
 	}
+	if p == ActiveLow {
+		number |= activeLow
+	}
+	return RP2040Pin(number)
+}
+
+// Output makes the pin an output and sets it to inactive.
+func (p RP2040Pin) Output() RP2040OutputPin {
+	out := RP2040OutputPin(p)
+	out.setup()
+	return out
+}
+
+// Input makes the pin an input. It does not change the pull of the pin.
+func (p RP2040Pin) Input() RP2040InputPin {
+	in := RP2040InputPin(p)
+	in.setup()
+	return in
+}
+
+// InputPullUp makes the pin an input and enables its pull-up.
+func (p RP2040Pin) InputPullUp() RP2040InputPin {
+	in := p.Input()
+	rp2040.EnablePullUp(uint8(p &^ activeLow))
+	return in
+}
+
+// OpenDrain makes the pin an open-drain pin with a pull-up, and releases it. The polarity has no effect.
+func (p RP2040Pin) OpenDrain() RP2040OpenDrainPin {
+	pin := RP2040OpenDrainPin(p &^ activeLow)
 	pin.setup()
 	return pin
 }
 
-// setup is separate from NewOutput because a branch on the setup in NewOutput
-// prevents evaluation of the pin at compile time.
-func (p OutputPin) setup() {
-	offset := uint8(p &^ activeLow)
-	if offset > 29 {
-		panic("gpio: no such pin")
+// String returns the pin number and the polarity.
+func (p RP2040Pin) String() string {
+	s := "GP" + ascii.Itoa(int(p&^activeLow))
+	if p&activeLow != 0 {
+		return s + ", active low"
 	}
+	return s + ", active high"
+}
+
+// RP2040OutputPin is an output pin.
+type RP2040OutputPin uint8
+
+// setup is separate from Output because a branch on the setup in Output
+// prevents evaluation of the pin at compile time.
+func (p RP2040OutputPin) setup() {
+	offset := uint8(p &^ activeLow)
 	mask := uint32(1) << offset
 	p.Set(false)
 	rp.SIO.GPIO_OE_SET.Set(mask)
@@ -88,7 +119,7 @@ func (p OutputPin) setup() {
 }
 
 // Set implements Output.
-func (p OutputPin) Set(active bool) {
+func (p RP2040OutputPin) Set(active bool) {
 	mask := uint32(1) << (p & 31)
 	if active != (p&activeLow != 0) {
 		rp.SIO.GPIO_OUT_SET.Set(mask)
@@ -98,44 +129,26 @@ func (p OutputPin) Set(active bool) {
 }
 
 // String returns the pin number and the polarity.
-func (p OutputPin) String() string {
-	s := "GP" + ascii.Itoa(int(p&^activeLow))
-	if p&activeLow != 0 {
-		return s + ", active low"
-	}
-	return s + ", active high"
-}
+func (p RP2040OutputPin) String() string { return RP2040Pin(p).String() }
 
-// InputPin is an input pin, with the same bits as OutputPin.
-type InputPin uint8
+// RP2040InputPin is an input pin.
+type RP2040InputPin uint8
 
-// NewInputPullUp enables an input pin and its pull-up. It panics if the pin does not exist.
-func NewInputPullUp(offset uint8, p Polarity) InputPin {
-	pin := InputPin(offset)
-	if p == ActiveLow {
-		pin |= InputPin(activeLow)
-	}
-	pin.setup()
-	rp2040.EnablePullUp(offset)
-	return pin
-}
-
-func (p InputPin) setup() {
-	offset := uint8(p &^ InputPin(activeLow))
-	if offset >= pins {
-		panic("gpio: no such pin")
-	}
+func (p RP2040InputPin) setup() {
+	offset := uint8(p &^ activeLow)
 	rp.SIO.GPIO_OE_CLR.Set(1 << offset)
 	rp2040.SetFunction(offset, rp2040.FunctionSIO)
 }
 
 // Get implements Input.
-func (p InputPin) Get() (active bool) {
-	return rp.SIO.GPIO_IN.HasBits(1<<(p&31)) != (p&InputPin(activeLow) != 0)
+func (p RP2040InputPin) Get() (active bool) {
+	return rp.SIO.GPIO_IN.HasBits(1<<(p&31)) != (p&activeLow != 0)
 }
 
-// OnChange implements Interrupt. The core that calls it runs the handler. It does not return an error.
-func (p InputPin) OnChange(handler func(active bool)) error {
+// OnChange selects the function to call when the signal changes, or none if it is nil. The core that
+// calls OnChange runs the function in an interrupt handler, so it must not wait, allocate memory or use a bus.
+// Two changes that are close together can cause one call, with the last state. The error is always nil.
+func (p RP2040InputPin) OnChange(handler func(active bool)) error {
 	offset := p & 31
 	enable, _ := changeRegisters()
 	group, mask := offset/8, uint32(anyEdge)<<(offset%8*4)
@@ -154,7 +167,7 @@ func (p InputPin) OnChange(handler func(active bool)) error {
 
 // These are two arrays because the garbage collector then has one root in place of 30.
 var (
-	changePins     [pins]InputPin
+	changePins     [pins]RP2040InputPin
 	changeHandlers [pins]func(active bool)
 )
 
@@ -190,30 +203,20 @@ func changeRegisters() (enable, status *[4]volatile.Register32) {
 }
 
 // String returns the pin number and the polarity.
-func (p InputPin) String() string { return OutputPin(p).String() }
+func (p RP2040InputPin) String() string { return RP2040Pin(p).String() }
 
-// OpenDrainPin is an open-drain pin with a pull-up.
-type OpenDrainPin uint8
+// RP2040OpenDrainPin is an open-drain pin with a pull-up.
+type RP2040OpenDrainPin uint8
 
-// NewOpenDrain enables an open-drain pin and releases it. It panics if the pin does not exist.
-func NewOpenDrain(offset uint8) OpenDrainPin {
-	pin := OpenDrainPin(offset)
-	pin.setup()
-	return pin
-}
-
-func (p OpenDrainPin) setup() {
-	if p > 29 {
-		panic("gpio: no such pin")
-	}
+func (p RP2040OpenDrainPin) setup() {
 	p.Set(false)
 	rp.SIO.GPIO_OUT_CLR.Set(1 << p)
 	rp2040.EnablePullUp(uint8(p))
 	rp2040.SetFunction(uint8(p), rp2040.FunctionSIO)
 }
 
-// Set implements OpenDrain. The output level is always low.
-func (p OpenDrainPin) Set(low bool) {
+// Set pulls the wire low or releases it. The output level is always low.
+func (p RP2040OpenDrainPin) Set(low bool) {
 	if low {
 		rp.SIO.GPIO_OE_SET.Set(1 << (p & 31))
 	} else {
@@ -221,12 +224,12 @@ func (p OpenDrainPin) Set(low bool) {
 	}
 }
 
-// Get implements OpenDrain.
-func (p OpenDrainPin) Get() (low bool) {
+// Get reports whether this pin or a device pulls the wire low.
+func (p RP2040OpenDrainPin) Get() (low bool) {
 	return rp.SIO.GPIO_IN.Get()&(1<<(p&31)) == 0
 }
 
 // String returns the pin number.
-func (p OpenDrainPin) String() string {
+func (p RP2040OpenDrainPin) String() string {
 	return "GP" + ascii.Itoa(int(p))
 }

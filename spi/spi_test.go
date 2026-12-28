@@ -4,8 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"testing"
-
-	"tinygo.org/x/drivers/gpio"
 )
 
 type fakeBus struct {
@@ -34,8 +32,6 @@ type fakePin struct {
 func (p fakePin) Set(active bool) {
 	p.bus.log += fmt.Sprintf("%s %t;", p.name, active)
 }
-
-var _ gpio.Output = fakePin{}
 
 func TestDo(t *testing.T) {
 	bus := &fakeBus{}

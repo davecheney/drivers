@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"tinygo.org/x/drivers"
-	"tinygo.org/x/drivers/gpio"
 	"tinygo.org/x/drivers/pixel"
 	"tinygo.org/x/drivers/spi"
 )
@@ -29,6 +28,11 @@ var (
 	errScanLine    = errors.New("st7789: display does not report its scan line")
 )
 
+// output is a configured pin. Set makes its signal active or inactive.
+type output = interface {
+	Set(active bool)
+}
+
 // Device is a display with 16 bits per pixel.
 type Device = DeviceOf[pixel.RGB565BE]
 
@@ -36,10 +40,10 @@ type Device = DeviceOf[pixel.RGB565BE]
 // Set the exported fields before Start and do not change them after it.
 type DeviceOf[T Color] struct {
 	Conn      spi.Conn
-	Mode      spi.Mode    // some modules without a CS pin need spi.Mode3
-	DC        gpio.Output // active for data, inactive for commands
-	Reset     gpio.Output // optional
-	Backlight gpio.Output // optional
+	Mode      spi.Mode // some modules without a CS pin need spi.Mode3
+	DC        output   // active for data, inactive for commands
+	Reset     output   // optional
+	Backlight output   // optional
 
 	Width, Height int16 // the default is 240x240
 	ColumnOffset  int16 // position of the panel in the display memory, not used for Rotation0

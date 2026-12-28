@@ -3,8 +3,6 @@ package encoders
 import (
 	"errors"
 	"testing"
-
-	"tinygo.org/x/drivers/gpio"
 )
 
 type pin struct {
@@ -12,8 +10,6 @@ type pin struct {
 	handler func(bool)
 	err     error
 }
-
-var _ gpio.Interrupt = (*pin)(nil)
 
 func (p *pin) Get() bool { return p.active }
 

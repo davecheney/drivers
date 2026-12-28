@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"tinygo.org/x/drivers"
-	"tinygo.org/x/drivers/gpio"
 	"tinygo.org/x/drivers/pixel"
 )
 
@@ -26,8 +25,8 @@ var (
 // Device is a display with a frame buffer. Display shows the buffer on the panel.
 // Set the exported fields before Start and do not change them after it.
 type Device struct {
-	Conn  Conn        // an I2C or an SPI
-	Reset gpio.Output // optional
+	Conn  Conn   // an I2C or an SPI
+	Reset output // optional
 
 	Width, Height int16            // the default is 128x64
 	ColumnOffset  int16            // position of the panel in the display memory for Rotation0

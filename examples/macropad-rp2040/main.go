@@ -36,12 +36,12 @@ var (
 		Conn: &ssd1306.SPI{
 			Conn: spi.Conn{
 				Bus:       spi.NewPL022(rp.SPI1, 26, 27, spi.NoPin),
-				CS:        gpio.NewOutput(22, gpio.ActiveLow),
+				CS:        gpio.NewPin(22, gpio.ActiveLow).Output(),
 				Frequency: 8_000_000,
 			},
-			DC: gpio.NewOutput(24, gpio.ActiveHigh),
+			DC: gpio.NewPin(24, gpio.ActiveHigh).Output(),
 		},
-		Reset:        gpio.NewOutput(23, gpio.ActiveLow),
+		Reset:        gpio.NewPin(23, gpio.ActiveLow).Output(),
 		SH1106:       true,
 		ColumnOffset: 2,
 		Buffer:       make([]byte, 128*64/8),
@@ -49,13 +49,13 @@ var (
 
 	stemma = i2c.NewRP2040(rp.I2C0, 20, 21, 100_000) // SDA, SCL
 
-	button  = gpio.NewInputPullUp(0, gpio.ActiveLow) // of the encoder
-	speaker = gpio.NewOutput(14, gpio.ActiveHigh)    // enables the amplifier
+	button  = gpio.NewPin(0, gpio.ActiveLow).InputPullUp() // of the encoder
+	speaker = gpio.NewPin(14, gpio.ActiveHigh).Output()    // enables the amplifier
 	keys    = newKeys()
 
 	encoder = &encoders.Quadrature{
-		A: gpio.NewInputPullUp(17, gpio.ActiveLow),
-		B: gpio.NewInputPullUp(18, gpio.ActiveLow),
+		A: gpio.NewPin(17, gpio.ActiveLow).InputPullUp(),
+		B: gpio.NewPin(18, gpio.ActiveLow).InputPullUp(),
 	}
 
 	colors   [machine.NeopixelCount]color.RGBA
@@ -63,9 +63,9 @@ var (
 )
 
 // newKeys returns the keys, from left to right and from top to bottom. They are on GP1 to GP12.
-func newKeys() (keys [machine.NeopixelCount]gpio.Input) {
+func newKeys() (keys [machine.NeopixelCount]gpio.RP2040InputPin) {
 	for i := range keys {
-		keys[i] = gpio.NewInputPullUp(uint8(i+1), gpio.ActiveLow)
+		keys[i] = gpio.NewPin(uint8(i+1), gpio.ActiveLow).InputPullUp()
 	}
 	return keys
 }
