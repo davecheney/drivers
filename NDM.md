@@ -1,6 +1,6 @@
 # New driver model: GPIO, SPI, I2C, REPL and DWC2 USB host
 
-Status: draft 34, 2026-12-27. This is the design for the `ndm` branch.
+Status: draft 35, 2026-12-27. This is the design for the `ndm` branch.
 
 | Package | State |
 |---|---|
@@ -107,7 +107,8 @@ var (
 A program constructs a device with a struct literal, or with a helper that returns the value.
 
 - **Construction does not wait or transfer data.** A helper has no error result.
-- **A helper can write a few registers, if the value then needs no `Start`.** A GPIO pin does this. An incorrect pin number is an error in the source, and the helper panics.
+- **Construction does not write registers.** A file for a board can then declare all the devices of the board, and a device that a program does not use has no effect. A GPIO pin follows this rule too. See [GPIO pin](#gpio-pin).
+- **An incorrect pin number is an error in the source,** and the helper panics.
 - **A required value is a parameter of a helper.** Go accepts a literal with missing fields, so a literal alone cannot enforce a required value.
 - **An optional value is an exported field.** Its zero value is a documented default.
 - **State is in fields that are not exported.** Their zero value is correct.
@@ -240,94 +241,117 @@ A Lenovo keyboard (17ef:6047) works directly in the connector. Hubs, disks and a
 
 ## GPIO pin
 
-A pin is a device. A program declares it with its number and its polarity, and passes it to other devices as an interface.
+**This section is a design. The code still has `NewOutput`, which sets up the pin during construction.**
+
+A `Pin` contains the number and the polarity of a pin. The board selects these two values. The driver that uses the pin selects its direction.
 
 ```go
-type Output interface {
-	Set(active bool)
-}
+// In a file for the board. This writes no registers.
+var LED = gpio.NewPin(25, gpio.ActiveHigh)
 
-var (
-	LED gpio.Output = gpio.NewOutput(25, gpio.ActiveHigh)
-	CS  gpio.Output = gpio.NewOutput(17, gpio.ActiveLow)
-)
+// In a program.
+led := LED.Output()
+led.Set(true)
 ```
 
-- **`NewOutput` sets the pin to inactive, then enables the output.** It panics if the chip does not have that pin number.
-- **There is no `Start`.** For a package variable, the setup is complete before `main` runs.
-- **`Set(true)` makes the signal active.** For an active-low pin, that is a low level. The code that uses the pin does not need to know the polarity. `machine.Pin.Set(true)` means a high level, so an existing driver must change when it receives a `gpio.Output`.
-- **A device that uses a pin has a field for it.** For example, `st7735` has a `DC gpio.Output` field.
-- **A pin can come from a bank.** See below. The ATmega328P does not have a bank yet.
+- **`NewPin` writes no registers.** It panics if the chip does not have that pin number.
+- **`Pin` has no `Set` and no `Get`.** They are methods of the result of `Output` or `Input`. A program that does not set up its pin does not compile.
+- **`Output` sets the pin to inactive, then enables the output.**
+- **`Set(true)` makes the signal active.** For an active-low pin, that is a low level. The code that uses the pin does not need to know the polarity. `machine.Pin.Set(true)` means a high level, so an existing driver must change when it receives a `gpio.Pin`.
+- **A method for a feature exists only on a chip that has the feature.** An example is `InputPullUp`. On a chip without pull-ups, a program that calls it does not compile.
+- **The zero value is no pin.** `Valid` reports whether there is a pin. A device uses it for an optional pin.
 - **There is no ownership check.** U-Boot records the owner of each pin, because its device tree and its shell select pins at run time. A TinyGo program names its pins in its source. `machine.Pin` has no check either.
+
+### Pins in a device
+
+A device has a `Pin` field for each pin, and sets up the pins in its `Start`. The results are in fields that are not exported.
+
+```go
+type Device struct {
+	DC    gpio.Pin // active for data, inactive for commands
+	Reset gpio.Pin // optional
+
+	dc, reset gpio.OutputPin
+}
+
+func (d *Device) Start() error {
+	d.dc = d.DC.Output()
+	if d.Reset.Valid() {
+		d.reset = d.Reset.Output()
+	}
+	...
+}
+```
+
+`spi.Do` sets up the CS pin of a connection before its first transfer.
+
+### Change of direction
+
+A program can use one pin as an output and then as an input. It retains the `Pin`, and calls `Output` or `Input` for each change. A keypad without diodes needs this.
+
+```go
+row.Output().Set(true)
+...
+in := row.Input()
+```
+
+After `Input`, the program must not use an earlier result of `Output`. The compiler does not detect this.
+
+### The pin is opaque
+
+```go
+type Pin struct{ pin bits }
+```
+
+Each chip has its own type for `bits`. A program cannot depend on it.
+
+| Chip | `bits` | Contents |
+|---|---|---|
+| ATmega328P | `uint8` | 5 bits for the number, 1 for valid, 1 for the polarity |
+| RP2040 | `uint32` | The same, with space for more |
+| AM335x | `uint32` | 7 bits for the number, from 0 to 127. GPIO1_21 is 53 |
+| BCM283x | `uint32` | The number, and 1 bit for a pin of the firmware |
+
+The result of `Output` can have a different form. On the ATmega328P it contains the address of the port and the mask, so `Set` does not calculate them.
+
+A test on the host needs pins that record their changes. On the host, `bits` contains a reference to such a pin.
+
+### Result
+
+I compared a prototype with the present code. The sizes are flash in bytes.
+
+| Program | Target | Present | `Pin` |
+|---|---|---|---|
+| One LED | `pico` | 9848 | 9848 |
+| One LED, from a file with an LED, 16 more pins and a display | `pico` | 10184 | 9848 |
+| The display from that file | `pico` | 13400 | 13544 |
+| One LED | `arduino` | 928 | 928 |
+| Six pins | `arduino` | 816 | 816 |
+| One pin, and one pin in a device | `arduino` | 800 | 848 |
+
+- **`Set` compiles to one store if the compiler knows the pin.** On the ATmega328P this is one `sbi` or `cbi` instruction. It applies to a result of `Output` in a local variable.
+- **In a device, `Set` reads the pin from RAM.** `Start` stores the result of `Output` at run time, so the compiler does not know the pin. On the present code a static pin in one device compiles to one store.
+- **On the ATmega328P, `Set` in a device is not atomic.** It reads the port, changes one bit and writes the port. An interrupt handler must not change a pin of the same port. `machine.Pin` has the same limit when the pin is not a constant.
+- **On the ATmega328P, `Set` and `Output` must not call other functions that take the pin.** If they do, `-opt=z` does not evaluate the pin at compile time.
+
+`TestOutputOneStore` must check a local result of `Output`, and no longer a static pin in a device.
+
+### Not solved
+
+- **Two devices on one SPI bus.** The CS pin of a device is not an output before its first transfer. If the level of the pin is low, that device can answer a transfer to the other one. A program must set up both pins before the first transfer. A function in `spi` can do this.
+- **Pins of an I2C expander.** `Pin` has no space for a reference to the expander. No driver on this branch needs one.
 
 ### Banks
 
-A bank is a device with a number of pins, and each pin has its own state. U-Boot has the same device.
+`gpio.Bank` remains for the REPL, which selects pins at run time. `Output` and `Input` of a bank use the same setup as a `Pin`.
 
-```go
-type Bank interface {
-	Pins() int
-	Output(pin uint8, p Polarity) Output
-	Input(pin uint8, p Polarity) Input
-	State(pin uint8) (State, error)
-}
-
-var (
-	bank = gpio.New()
-	CS   = bank.Output(17, gpio.ActiveLow)
-)
-```
-
-- **`New` returns the bank of the chip.** `Output` and `Input` configure a pin and return it.
 - **`State` reads the function and the level of a pin,** and does not change the pin. The REPL uses it to show all the pins.
 - **The AM335x has four banks of 32 pins.** `New(1)` returns bank 1, and its pin 21 is GPIO1_21 in the documents of the chip.
 - **The ESP32-C3 has one bank of 22 pins.** `State` shows the pins of the flash and the USB port as pins of another device.
 - **The Raspberry Pi 3B has two banks.** `NewFirmware` returns the second one. Its 8 lines are on a chip that only the firmware can use, so each operation is a mailbox message. The two LEDs are on lines 2 and 7.
-- **A pin from `New` still compiles to one store.** `TestOutputOneStore` checks this.
+- **The ATmega328P does not have a bank yet.**
 
 A logic analyser showed the correct pulses from the REPL, with the last pin as active low: GPIO17, 27, 22 and 23 of a Raspberry Pi 3B, and GP2 to GP5 of a Pico.
-
-### The pin is one integer
-
-```go
-type OutputPin uint8 // bits 0-4: pin number, bit 7: active low
-```
-
-This form is necessary for the result below. I tried two others:
-
-| Form | Result |
-|---|---|
-| Pointer to a struct | With a second pin, `Set` loads the pin from RAM at `-opt=z` |
-| Struct with two fields | `Set` loads the polarity from the stack and branches, at `-opt=1`, `z` and `2` |
-| One integer | One store, at `-opt=1`, `z` and `2` |
-
-### Result
-
-I compared a program with two pins against the same program with `machine.Pin`, on the `pico` target. At `-opt=1`, `z` and `2`, `Set` with a constant argument compiles to the same instructions. This is `LED.Set(true)`:
-
-```
-movs r0, #1
-lsls r0, r0, #25
-ldr  r1, =0xd0000014
-str  r0, [r1]
-bx   lr
-```
-
-| `-opt=z` | Flash | RAM |
-|---|---|---|
-| `machine.Pin` | 4716 | 2172 |
-| `gpio.Output` | 4716 | 2172 |
-
-A pin in the `CS` field of one device also compiles to one store.
-
-The result has limits:
-
-- **It applies to pins that are initialized statically.** If a program assigns the interface at run time, `Set` checks the type and loads the pin.
-- **Two devices that share a method load the pin at run time.** `machine.Pin` does too, but the interface adds a type check. That program is 4916 bytes of flash, against 4764.
-- **At `-opt=0`, the interface call remains.**
-- **`NewOutput` must not branch on the result of the setup.** If it does, TinyGo does not evaluate the pin at compile time, and `Set` loads the pin at run time. The setup is a separate method for this reason.
-
-`TestOutputOneStore` compiles two static pins, one of them in a device, and fails if `Set` is not one store to the correct register.
 
 ### Open-drain pins
 
@@ -338,9 +362,9 @@ type OpenDrain interface {
 }
 ```
 
-The I2C bus in software needs pins that it can pull low, release and read. `NewOpenDrain` releases the pin and enables its pull-up. It has no polarity, because only a low level is active on such a wire.
+The I2C bus in software needs pins that it can pull low, release and read. `Pin.OpenDrain` releases the pin and enables its pull-up. It does not use the polarity, because only a low level is active on such a wire.
 
-On the RP2040, `NewInputPullUp` returns an input pin for a switch to ground. The ATmega328P has no inputs. There are no other pulls.
+On the RP2040, `Pin.InputPullUp` returns an input pin for a switch to ground. The ATmega328P has no inputs. There are no other pulls.
 
 ### Pin interrupts
 
@@ -372,10 +396,12 @@ type Interrupt interface {
 
 ```go
 var knob = &encoders.Quadrature{
-	A: gpio.NewInputPullUp(17, gpio.ActiveLow),
-	B: gpio.NewInputPullUp(18, gpio.ActiveLow),
+	A: gpio.NewPin(17, gpio.ActiveLow),
+	B: gpio.NewPin(18, gpio.ActiveLow),
 }
 ```
+
+Its `Start` calls `InputPullUp` on the two pins, because the switches of an encoder connect them to ground.
 
 - **The handler is not a parameter of the constructor.** It is a method of the device that contains the pin, and Go reports an initialization cycle. A change could also occur before the device is ready.
 - **`OnChange` returns an error,** because a chip can have fewer interrupt channels than pins. The nRF52 has 8.
@@ -417,11 +443,11 @@ var SPI0 spi.Bus = spi.NewPL022(rp.SPI0, 18, 19, 16) // SCK, SDO, SDI
 var Display = &st7735.Device{
 	Conn: spi.Conn{
 		Bus:       SPI0,
-		CS:        gpio.NewOutput(17, gpio.ActiveLow),
+		CS:        gpio.NewPin(17, gpio.ActiveLow),
 		Frequency: 8_000_000,
 	},
-	DC:    gpio.NewOutput(20, gpio.ActiveHigh),
-	Reset: gpio.NewOutput(21, gpio.ActiveLow),
+	DC:    gpio.NewPin(20, gpio.ActiveHigh),
+	Reset: gpio.NewPin(21, gpio.ActiveLow),
 }
 ```
 
