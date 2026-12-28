@@ -22,6 +22,7 @@ type Device struct {
 
 	address    uint16
 	blockSizes [8]uint16
+	command    Command // in use only during a call
 }
 
 // Commands, SDIO Simplified Specification 3.00 table 3-2 and SD Physical Layer table 4-20.
@@ -245,12 +246,17 @@ func Enable(d *Device, function uint8, blockSize uint16) error {
 
 // Read reads data from consecutive addresses of a function. The length is a multiple of 4.
 func Read(d *Device, function uint8, address uint32, data []byte) error {
+	return d.move(accessNext, function, address, data)
+}
+
+// ReadPort reads data from one address of a function, for example a queue. The length is a multiple of 4.
+func ReadPort(d *Device, function uint8, address uint32, data []byte) error {
 	return d.move(0, function, address, data)
 }
 
 // Write writes data to consecutive addresses of a function. The length is a multiple of 4.
 func Write(d *Device, function uint8, address uint32, data []byte) error {
-	return d.move(accessWrite, function, address, data)
+	return d.move(accessWrite|accessNext, function, address, data)
 }
 
 func (d *Device) move(argument uint32, function uint8, address uint32, data []byte) error {
@@ -262,9 +268,10 @@ func (d *Device) move(argument uint32, function uint8, address uint32, data []by
 		return errLength
 	}
 	for len(data) > 0 {
-		c := Command{
+		c := &d.command
+		*c = Command{
 			Index:    accessData,
-			Argument: argument | uint32(function)<<accessFunction | accessNext | address<<accessAddress,
+			Argument: argument | uint32(function)<<accessFunction | address<<accessAddress,
 			Write:    argument&accessWrite != 0,
 		}
 		// All full blocks are in one command. The remaining bytes are one short block.
@@ -278,14 +285,18 @@ func (d *Device) move(argument uint32, function uint8, address uint32, data []by
 			c.BlockSize = uint16(n)
 		}
 		c.Data = data[:n]
-		err := d.Controller.Send(&c)
+		err := d.Controller.Send(c)
+		c.Data = nil
 		if c.Reply&accessErrors != 0 {
 			return errRefused // and there is no data
 		}
 		if err != nil {
 			return err
 		}
-		data, address = data[n:], address+uint32(n)
+		data = data[n:]
+		if argument&accessNext != 0 {
+			address += uint32(n)
+		}
 	}
 	return nil
 }
@@ -294,8 +305,9 @@ func (d *Device) access(argument uint32, function uint8, register uint32) (uint8
 	if function > d.Functions || register > 0x1ffff {
 		return 0, errRegister
 	}
-	c := Command{Index: accessRegister, Argument: argument | uint32(function)<<accessFunction | register<<accessAddress}
-	if err := d.Controller.Send(&c); err != nil {
+	c := &d.command
+	*c = Command{Index: accessRegister, Argument: argument | uint32(function)<<accessFunction | register<<accessAddress}
+	if err := d.Controller.Send(c); err != nil {
 		return 0, err
 	}
 	if c.Reply&accessErrors != 0 {

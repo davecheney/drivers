@@ -1,5 +1,4 @@
-// Package cyw43 operates the BCM43430 Wi-Fi chip, which is an SDIO device. It starts the firmware of the chip.
-// It does not connect to a network yet.
+// Package cyw43 operates the BCM43430 Wi-Fi chip, which is an SDIO device.
 package cyw43
 
 import (
@@ -29,14 +28,36 @@ type Driver struct {
 
 	Firmware []byte // brcmfmac43430-sdio.bin of Linux
 	Settings []byte // brcmfmac43430-sdio.txt of Linux, which describes the board
+	Channels []byte // brcmfmac43430-sdio.clm_blob of Linux, the channels and the power for each country
+
+	MAC [6]byte // the address of the chip, from Start
+
+	bus     backplane
+	pending bool // a frame is possibly ready
+
+	sequence, credit uint8 // of the frames to the chip. It has no space if they are the same
+	flow             uint8 // the priorities that must wait
+	request          uint16
+
+	joined, keyed bool
+	failed        error // of Join
+
+	rx, tx [bufferSize]byte
 }
 
 // Registers of function 1, brcmfmac/sdio.h and brcmfmac/sdio.c in Linux.
 const (
+	watermark     = 0x10008 // of the frames, in words
 	windowAddress = 0x1000a // bits 8 to 31 of the address, in 3 registers
+	frameControl  = 0x1000d
 	clockControl  = 0x1000e
 	pullControl   = 0x1000f
+	framesWritten = 0x10019 // the bytes in the queue, in 2 registers
+	framesRead    = 0x1001b
 	sleepControl  = 0x1001f
+
+	frameEndRead  = 1 << 0
+	frameEndWrite = 1 << 1
 
 	clockForceSlow   = 1 << 0
 	clockForceFast   = 1 << 1
@@ -56,7 +77,10 @@ const (
 
 	radioWrapper  = 0x18101000 // the 802.11 core
 	hostStatus    = 0x18002020 // the SDIO core
+	hostMask      = 0x18002024
+	hostReply     = 0x18002040
 	hostMailbox   = 0x18002048
+	chipMailbox   = 0x1800204c
 	cpuWrapper    = 0x18103000 // a Cortex-M3
 	memory        = 0x18004000
 	memoryWrapper = 0x18104000
@@ -68,7 +92,12 @@ const (
 	radioClock = 1 << 2
 	radioReset = 1 << 3
 
+	statusMessage = 1 << 7 // in chipMailbox
+	statusAll     = 0xf << 4
+
 	mailboxVersion = 4 << 16
+	mailboxHalted  = 1 << 4
+	replyReceived  = 1 << 1
 )
 
 const (
@@ -78,7 +107,7 @@ const (
 	frameBlockSize    = 512
 )
 
-// Start switches the power off and on, and starts the firmware. It waits for up to 6 seconds.
+// Start switches the power off and on, starts the firmware and turns the radio on. Then Join connects to a network.
 func (d *Driver) Start() error {
 	d.Power.Set(false)
 	time.Sleep(10 * time.Millisecond)
@@ -91,7 +120,8 @@ func (d *Driver) Start() error {
 	if err := sdhcd.Enable(device, registers, registerBlockSize); err != nil {
 		return err
 	}
-	b := &backplane{device: device}
+	b := &d.bus
+	*b = backplane{device: device}
 	if err := b.prepare(); err != nil {
 		return err
 	}
@@ -115,7 +145,12 @@ func (d *Driver) Start() error {
 		return err
 	}
 	b.writeByte(clockControl, clockRequestFast)
-	return b.err
+	b.write32(hostMask, statusAll)
+	b.writeByte(watermark, 8)
+	if err := b.result(); err != nil {
+		return err
+	}
+	return d.setup()
 }
 
 // prepare starts the slow clock and makes sure that this is the correct chip.

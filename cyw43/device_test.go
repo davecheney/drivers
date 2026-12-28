@@ -16,6 +16,7 @@ type chip struct {
 	noClock   bool
 	broken    uint32 // a wrapper that does not leave reset
 	sendError int    // the number of commands before an error, if it is not 0
+	failOnce  int    // the number of commands to one error, if it is not 0
 	firmware  []byte // the chip starts only with these
 	settings  []byte
 
@@ -36,6 +37,8 @@ type chip struct {
 	powerOns int
 	started  int
 	problems []string
+
+	station // the firmware
 }
 
 type core struct{ control, reset uint32 }
@@ -58,6 +61,7 @@ func (c *chip) Set(active bool) {
 		c.card = map[uint32]uint8{0x09: 0, 0x0a: 0x10, 0x0b: 0, 0x1000: 0x20, 0x1001: 4, 0x1002: 0xd0, 0x1003: 2, 0x1004: 0xa6, 0x1005: 0xa9}
 		c.memory = bytes.Repeat([]byte{0xa5}, 512<<10)
 		c.powerOns++
+		c.station.reset()
 		c.clocks, c.status = nil, 0
 		c.low, c.window, c.running, c.mailbox, c.bank, c.sleep, c.radioOK = [16]uint8{15: 0x0f}, 0x18000000, false, 0, 0, 0, false
 		c.remap = [8]uint32{3: 1}
@@ -71,6 +75,11 @@ func (c *chip) Start() error               { return nil }
 func (c *chip) SetBus(uint32, uint8) error { return nil }
 
 func (c *chip) Send(command *sdhcd.Command) error {
+	if c.failOnce > 0 {
+		if c.failOnce--; c.failOnce == 0 {
+			return errBroken
+		}
+	}
 	if c.sendError > 0 {
 		if c.sendError--; c.sendError == 0 {
 			c.sendError = 1
@@ -93,13 +102,17 @@ func (c *chip) Send(command *sdhcd.Command) error {
 			c.card[address] = uint8(a)
 		case function == 0 && address == 3:
 			value = c.card[2] & 2
-			if c.running && c.mailbox == 4<<16 && c.low[14]&2 != 0 {
+			if c.card[2]&4 != 0 && c.running && c.mailbox == 4<<16 && c.low[14]&2 != 0 {
 				value = c.card[2]
 			}
 		case function == 0:
 			value = c.card[address]
 		case function == 1 && address>>4 == 0x1000 && c.card[2]&2 != 0:
 			value = c.register(address&15, uint8(a), write)
+		case function == 1 && address == 0x10019 || address == 0x1001a:
+			value = c.stuck(&c.writing)
+		case function == 1 && address == 0x1001b || address == 0x1001c:
+			value = c.stuck(&c.reading)
 		case function == 1 && address == 0x1001f && c.card[2]&2 != 0:
 			if write {
 				c.sleep = uint8(a)
@@ -110,6 +123,9 @@ func (c *chip) Send(command *sdhcd.Command) error {
 		}
 		command.Reply = uint32(value)
 	case 53:
+		if function == 2 {
+			return c.frames(address, a, command)
+		}
 		if function != 1 || c.card[2]&2 == 0 || address < 0x8000 || address+uint32(len(command.Data)) > 0x10000 {
 			c.problem("CMD53 %08x with %d bytes", a, len(command.Data))
 			return nil
@@ -131,6 +147,11 @@ func (c *chip) register(n uint32, value uint8, write bool) uint8 {
 	if write {
 		c.low[n] = value
 		switch n {
+		case 13:
+			c.stops = append(c.stops, [2]uint8{c.card[6], value})
+			if value == 1 && len(c.queue) > 0 {
+				c.queue, c.partial = c.queue[1:], false
+			}
 		case 14:
 			c.clocks = append(c.clocks, value)
 		case 10, 11, 12:
@@ -173,6 +194,15 @@ func (c *chip) word(address uint32, data []byte, write bool) {
 		c.remap[c.bank&7] = value
 	case address == 0x18002020 && write:
 		c.status = value
+		c.interrupts &^= value
+	case address == 0x18002020:
+		value = c.interrupts
+	case address == 0x18002024 && write:
+		c.mask = value
+	case address == 0x18002040 && write:
+		c.replies = append(c.replies, value)
+	case address == 0x1800204c && !write:
+		value = c.message
 	case address == 0x18002048 && write:
 		c.mailbox = value
 	case c.core[address&^0xfff] != nil:
@@ -213,7 +243,7 @@ func (c *chip) word(address uint32, data []byte, write bool) {
 func (c *chip) boot() {
 	c.started++
 	radio := c.core[0x18101000]
-	c.running = c.radioOK && radio.reset == 0 && radio.control == 4|1 && c.remap[3] == 0 &&
+	c.running = c.status == 0xffffffff && c.radioOK && radio.reset == 0 && radio.control == 4|1 && c.remap[3] == 0 &&
 		bytes.HasPrefix(c.memory, c.firmware) && bytes.HasSuffix(c.memory, c.settings)
 }
 
@@ -257,7 +287,7 @@ func TestStart(t *testing.T) {
 				t.Errorf("%d bytes: %v", length, err)
 			}
 		}
-		if c.started != 2 || c.card[2] != 6 || c.powerOns != 2 || c.status != 0xffffffff || c.low[15] != 0 || c.sleep != 1 {
+		if c.started != 2 || c.card[2] != 6 || c.powerOns != 2 || c.mask != 0xf0 || c.low[8] != 8 || c.low[15] != 0 || c.sleep != 1 {
 			t.Errorf("%d bytes: %d starts, functions %x, %d power cycles, status %x, sleep %x", length, c.started, c.card[2], c.powerOns, c.status, c.sleep)
 		}
 		if want := []uint8{0x28, 0x21, 0, 0x10, 0x12, 0x10}; !bytes.Equal(c.clocks, want) {

@@ -1,6 +1,6 @@
 # New driver model
 
-Status: draft 42, 2026-12-28. This is the design for the `ndm` branch. The USB host code and its design are in a separate module.
+Status: draft 43, 2026-12-28. This is the design for the `ndm` branch. The USB host code and its design are in a separate module.
 
 | Package | State |
 |---|---|
@@ -14,7 +14,7 @@ Status: draft 42, 2026-12-28. This is the design for the `ndm` branch. The USB h
 | `dma` | Buffers for the BCM283x |
 | `encoders` | A rotary encoder on two input pins with interrupts |
 | `sdhcd` | The SDHCI controller of the BCM283x, and the registers and data of SDIO devices. See [SDIO](#sdio) |
-| `cyw43` | Starts the firmware of the BCM43430 Wi-Fi chip. No network yet. See [SDIO](#sdio) |
+| `cyw43` | The BCM43430 Wi-Fi chip, with WPA2 and open networks. See [SDIO](#sdio) |
 | `sdcard`, `block` | Design only, not agreed, on hold. See [Storage](#storage) |
 | `framebuffer` | The BCM283x and the BCM2711 |
 
@@ -556,7 +556,7 @@ This comparison uses the same compiler (0.46.0-dev), Lorenz loop, trail of 80 po
 
 ## SDIO
 
-The first SDIO device is the Wi-Fi chip of the Zero W and the 3B. Steps 1 and 2 of this design are written, and need the hardware checks.
+The first SDIO device is the Wi-Fi chip of the Zero W and the 3B. The three steps of this design are written, and need the hardware checks.
 
 ### The class is the controller
 
@@ -628,6 +628,7 @@ func WriteByte(d *Device, function uint8, register uint32, value uint8) error
 func Enable(d *Device, function uint8, blockSize uint16) error
 func Read(d *Device, function uint8, address uint32, data []byte) error
 func Write(d *Device, function uint8, address uint32, data []byte) error
+func ReadPort(d *Device, function uint8, address uint32, data []byte) error // one address, for a queue
 ```
 
 These functions use only `Send` and `SetBus`, so they are the same for all controllers.
@@ -652,9 +653,10 @@ These functions use only `Send` and `SetBus`, so they are the same for all contr
 ```go
 var wifi = &cyw43.Driver{
 	Controller: sdhcd.NewSDHCI(),
-	Power:      gpio.NewFirmware().Output(1, gpio.ActiveHigh),
+	Power:      gpio.NewFirmwarePin(1, gpio.ActiveHigh).Output(),
 	Firmware:   firmware,
 	Settings:   settings,
+	Channels:   channels,
 }
 ```
 
@@ -675,19 +677,44 @@ Function 1 of the chip shows 32 KB of its internal bus. Three registers select t
 | Writes the firmware at address 0, and the settings at the end of the memory | |
 | Starts the processor, and waits for the fast clock | This clock is ready only after the firmware starts |
 | Enables function 2 | The firmware makes it ready |
+| Writes `Channels`, reads the address of the chip, selects the events, and turns the radio on | |
 
 The steps are from `brcmfmac` in Linux. Linux finds the addresses of the cores in a table of the chip. `cyw43` has them as constants, and they are the same as in the CYW43439 of the Pico W.
 
-**`cyw43` starts in step 2, not in step 3.** The firmware loader is a part of the driver, and it has host tests there.
+### The network
+
+```go
+func (d *Driver) Start() error
+func (d *Driver) Join(network, password string) error
+
+func (d *Driver) Link() bool
+func (d *Driver) Send(frame []byte) error
+func (d *Driver) Receive(frame []byte) (int, error) // 0 if there is no frame
+```
+
+- **`Join` waits for up to 10 seconds** and returns the reason if there is no connection. The network has WPA2, or no security if the password is empty. The firmware does the exchange of the keys.
+- **The program calls `Join` again** after `Link` changes to false. The firmware does not do this.
+- **The driver moves Ethernet frames and has no network stack.** The example connects it to `lneto`. A stack that accepts different network devices defines an interface with `Link`, `Send` and `Receive`.
+- **`Start` sets `MAC`** from the chip.
+- **Power saving is off.** The chip and its clock are always on.
+
+Function 2 has one queue in each direction. Each frame has a header with a channel, for requests, events or network frames.
+
+- **`Receive` reads a status register, and then the queue until it is empty.** It uses no interrupts. It also processes the events, so the link changes only when the program calls `Receive`, `Send` or `Join`.
+- **Each received header says how many frames the chip can accept.** If there is no space, `Send` waits for up to 100 ms. It discards the frames that it receives during that time, and the network stack sends or asks again.
+- **A damaged frame does not stop the queue.** The driver removes it, as Linux does, and returns the error.
+
+**The requests are those of `brcmfmac`,** because the Raspberry Pi OS uses the same firmware. The protocol is small, so `cyw43` does not import the code of `soypat/cyw43439`.
 
 ### The firmware files
 
-The program supplies two files, and `examples/cyw43` puts them in the ELF file with `go:embed`. They are not in this repository. The firmware has the licence `binary-redist-Cypress`, which is in `debian/copyright` of `RPi-Distro/firmware-nonfree`. Read it before the download.
+The program supplies three files, and `examples/cyw43` puts them in the ELF file with `go:embed`. They are not in this repository. The firmware has the licence `binary-redist-Cypress`, which is in `debian/copyright` of `RPi-Distro/firmware-nonfree`. Read it before the download.
 
 | Field | File in Linux | Contents |
 |---|---|---|
 | `Firmware` | `brcmfmac43430-sdio.bin`, 399344 bytes | The program of the chip |
 | `Settings` | `brcmfmac43430-sdio.txt`, 1121 bytes | The crystal, the antenna and the power of the board. `Start` removes the comments and converts it |
+| `Channels` | `brcmfmac43430-sdio.clm_blob`, 4733 bytes | The channels and the power for each country |
 
 These commands download them:
 
@@ -695,6 +722,7 @@ These commands download them:
 url=https://raw.githubusercontent.com/RPi-Distro/firmware-nonfree/bookworm/debian/config/brcm80211
 curl -fLo examples/cyw43/firmware.bin $url/cypress/cyfmac43430-sdio.bin
 curl -fLo examples/cyw43/settings.txt $url/brcm/brcmfmac43430-sdio.txt
+curl -fLo examples/cyw43/channels.bin $url/cypress/cyfmac43430-sdio.clm_blob
 ```
 
 ### SDHCI driver
@@ -730,10 +758,17 @@ These facts are from `drivers/mmc/bcm2835_sdhci.c` in U-Boot and the device tree
 - **QEMU** wrote and read 511 blocks of an SD card with 4 data wires, and the data was correct.
 - **`examples/cyw43`** starts the firmware and prints the time that this took.
 
+### Tests for step 3
+
+- **The simulated chip has a firmware** with a network. It refuses a frame without a credit, a request before the settings that it needs, and an incorrect password.
+- **The tests damage frames and stop the bus** at each command. The driver must continue with the next frame.
+- **`Receive` allocates no memory.**
+
 ### Not solved
 
 1. **Does the firmware of the Pi start the 32 kHz clock?** Step 1 shows this. If the ID is not correct or there is no reply, the driver must start the clock. The example connects GPIO43 on the Zero W, as Linux does.
-2. **Can `cyw43` use the protocol code of `soypat/cyw43439`?** That driver is for the chip of the Pico W, on SPI.
+2. **Does each board have its own address?** `settings.txt` has the address `00:90:4c:c5:12:38`. If `MAC` is this address, the chip has no address of its own, and Linux then selects one at random.
+3. **The country.** The firmware uses its default. Some channels and a higher power need the correct country.
 
 ## Storage
 
@@ -1083,7 +1118,7 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 | `examples/macropad-rp2040` | Shows the keys, the encoder and an I2C scan on the display | `macropad-rp2040` |
 | `examples/macropad-rp2040-synth` | A small synthesizer | `macropad-rp2040` |
 | `examples/sdio` | Prints the ID of the Wi-Fi chip | the Zero W and the 3B |
-| `examples/cyw43` | Starts the firmware of the Wi-Fi chip | the Zero W and the 3B |
+| `examples/cyw43` | A web server that gets its address with DHCP | the Zero W and the 3B |
 | `examples/framebuffer` | Colour bars, and a zoom into the Mandelbrot set | the four boards and the Pi 4B |
 
 - **`gpio` is the first package.** It receives a new chip family or a new feature only when another driver in the fork needs it.
@@ -1102,7 +1137,7 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 6. `ssd1306`, which connects to I2C or SPI. This is written and needs the hardware checks.
 7. `framebuffer` with the VideoCore driver. This is written and needs the hardware checks.
 8. Storage. The design is not agreed, and is on hold.
-9. `sdhcd` and Wi-Fi, in the steps of [SDIO](#sdio). Steps 1 and 2 are written and need the hardware checks.
+9. `sdhcd` and Wi-Fi, in the steps of [SDIO](#sdio). They are written and need the hardware checks.
 
 ## Hardware checks
 
@@ -1152,7 +1187,7 @@ The programs start from a 32-bit U-Boot, on the boot partition of the SD card. T
 | `framebuffer/mandelbrot`, one core | all | `tinygo build -target=raspberrypi-3b -opt=2 -o mandel.elf ./examples/framebuffer/mandelbrot` |
 | `framebuffer/mandelbrot`, four cores | 2B, 3B, 4B | `tinygo build -target=raspberrypi-3b -scheduler=cores -gc=leaking -opt=2 -o mandel4.elf ./examples/framebuffer/mandelbrot` |
 | `sdio` | Zero W, 3B | `tinygo build -target=raspberrypi-3b -o sdio.elf ./examples/sdio` |
-| `cyw43` | Zero W, 3B | `tinygo build -target=raspberrypi-3b -o cyw43.elf ./examples/cyw43`, after the download in [The firmware files](#the-firmware-files) |
+| `cyw43` | Zero W, 3B | `tinygo build -target=raspberrypi-3b -ldflags="-X main.network=NAME -X main.password=PASSWORD" -o cyw43.elf ./examples/cyw43`, after the download in [The firmware files](#the-firmware-files) |
 
 Copy the ELF file to the boot partition. Then stop the automatic boot and start the program from the U-Boot prompt:
 
@@ -1267,19 +1302,31 @@ A 128x64 SPI module on a `pico` needs one more check, because of the note in the
 
 Start it 10 times. The result must be the same each time.
 
-Then start `examples/cyw43`. It also needs no connections.
+Then start `examples/cyw43`. It needs a 2.4 GHz network with WPA2 and a DHCP server.
 
 | Line | Meaning |
 |---|---|
-| `the Wi-Fi firmware started in`, and a time | Correct |
+| `the Wi-Fi started in`, and a time | The firmware runs, and accepts requests |
 | `sd: reply or data is not correct` | The data wires or 25 MHz are not correct, because `examples/sdio` uses only the command wire |
 | `cyw43: clock does not start` | The crystal of the chip does not run |
 | `cyw43: not a BCM43430` | The board has a different Wi-Fi chip |
 | `cyw43: core does not respond` | An address of a core is not correct |
 | `cyw43: firmware does not start` | The processor does not run, or a file is not correct |
 | `sd: device is not ready` | The processor runs, but the firmware did not make function 2 ready |
+| `cyw43: chip does not reply` | Function 2 or its queue is not correct |
+| `cyw43: chip refuses`, a name and a status | This firmware does not have the request |
+| `cyw43: no such network` | The name is not correct, or the network is only on 5 GHz |
+| `cyw43: password is not correct` | The keys were not accepted |
 
-Start it 10 times too. The time must be almost the same.
+Start it 10 times too. The time must be almost the same. Then do these checks:
+
+| Check | Expected result |
+|---|---|
+| `ping -s 1472` with the address that the program prints | Replies |
+| Open the address in a browser, and reload it 20 times | The page, with a higher request number each time |
+| Use an incorrect password | `cyw43: password is not correct` |
+| Turn the access point off, and then on after a minute | `link false`, and then a new connection |
+| Connect a second board to the same network | Its address is different |
 
 ### PICO-8
 

@@ -13,6 +13,14 @@ type backplane struct {
 	device *sdhcd.Device
 	window uint32 // the 32 KB that function 1 shows
 	err    error
+	word   [4]byte
+}
+
+// result returns the first error and removes it.
+func (b *backplane) result() error {
+	err := b.err
+	b.err = nil
+	return err
 }
 
 const (
@@ -45,16 +53,16 @@ func (b *backplane) selectWindow(address uint32) uint32 {
 }
 
 func (b *backplane) read32(address uint32) uint32 {
-	var word [4]byte
 	at := b.selectWindow(address)
 	if b.err == nil {
-		b.err = sdhcd.Read(b.device, registers, at, word[:])
+		b.err = sdhcd.Read(b.device, registers, at, b.word[:])
 	}
-	return binary.LittleEndian.Uint32(word[:])
+	return binary.LittleEndian.Uint32(b.word[:])
 }
 
 func (b *backplane) write32(address, value uint32) {
-	b.write(address, binary.LittleEndian.AppendUint32(nil, value))
+	binary.LittleEndian.PutUint32(b.word[:], value)
+	b.write(address, b.word[:])
 }
 
 // write writes data to the memory. It adds zeros up to a multiple of 4 bytes.

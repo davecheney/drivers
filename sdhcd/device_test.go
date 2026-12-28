@@ -133,7 +133,8 @@ func (c *chip) move(command *Command) error {
 	if c.registers[[2]uint32{0, 3}]&(1<<function) == 0 {
 		c.problem("CMD53 to function %d, which is not ready", function)
 	}
-	if a&(1<<26) == 0 || command.Write != (a>>31 != 0) {
+	next := a >> 26 & 1
+	if next == 0 && a>>31 != 0 || command.Write != (a>>31 != 0) {
 		c.problem("CMD53 with argument %08x and Write %v", a, command.Write)
 	}
 	if a&(1<<27) == 0 {
@@ -147,7 +148,7 @@ func (c *chip) move(command *Command) error {
 	}
 	c.transfers = append(c.transfers, fmt.Sprintf("%dx%d", count, size))
 	for i := range command.Data {
-		key := [2]uint32{function, address + uint32(i)}
+		key := [2]uint32{function, address + uint32(i)*next}
 		if command.Write {
 			c.registers[key] = command.Data[i]
 		} else {
@@ -344,6 +345,11 @@ func TestData(t *testing.T) {
 		if err := Read(d, 1, test.address, got); err != nil || !bytes.Equal(got, data) {
 			t.Errorf("%d bytes: the data is not correct, %v", test.length, err)
 		}
+	}
+	c.registers[[2]uint32{1, 0x9000}] = 0x5a
+	port := make([]byte, 200)
+	if err := ReadPort(d, 1, 0x9000, port); err != nil || !bytes.Equal(port, bytes.Repeat([]byte{0x5a}, 200)) {
+		t.Errorf("port: %x, %v", port, err)
 	}
 	for _, test := range []struct {
 		function uint8
