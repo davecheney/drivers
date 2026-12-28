@@ -1,6 +1,6 @@
 # New driver model
 
-Status: draft 36, 2026-12-28. This is the design for the `ndm` branch. The USB host code and its design are in a separate module.
+Status: draft 37, 2026-12-28. This is the design for the `ndm` branch. The USB host code and its design are in a separate module.
 
 | Package | State |
 |---|---|
@@ -109,7 +109,9 @@ func (b *Buffer) Invalidate(n int)
 
 **This section is a design. The code still has `NewOutput`, which sets up the pin during construction.**
 
-A `Pin` contains the number and the polarity of a pin. The board selects these two values. The driver that uses the pin selects its direction.
+A pin describes the properties of a GPIO pin: its bank or port, its index and its polarity. It does not operate the pin.
+
+A method configures the pin, for example `Output`, `Input` or `InputPullUp`. It returns a new value, which operates the pin in its configured state. Another call of such a method configures the pin again, and the program then uses the new value.
 
 ```go
 // In a file for the board. This writes no registers.
