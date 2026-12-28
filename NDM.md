@@ -1,6 +1,6 @@
 # New driver model
 
-Status: draft 43, 2026-12-28. This is the design for the `ndm` branch. The USB host code and its design are in a separate module.
+Status: draft 44, 2026-12-28. This is the design for the `ndm` branch. The USB host code and its design are in a separate module.
 
 | Package | State |
 |---|---|
@@ -1186,8 +1186,8 @@ The programs start from a 32-bit U-Boot, on the boot partition of the SD card. T
 | `framebuffer` | all | `tinygo build -target=raspberrypi-3b -o fb.elf ./examples/framebuffer` |
 | `framebuffer/mandelbrot`, one core | all | `tinygo build -target=raspberrypi-3b -opt=2 -o mandel.elf ./examples/framebuffer/mandelbrot` |
 | `framebuffer/mandelbrot`, four cores | 2B, 3B, 4B | `tinygo build -target=raspberrypi-3b -scheduler=cores -gc=leaking -opt=2 -o mandel4.elf ./examples/framebuffer/mandelbrot` |
-| `sdio` | Zero W, 3B | `tinygo build -target=raspberrypi-3b -o sdio.elf ./examples/sdio` |
-| `cyw43` | Zero W, 3B | `tinygo build -target=raspberrypi-3b -ldflags="-X main.network=NAME -X main.password=PASSWORD" -o cyw43.elf ./examples/cyw43`, after the download in [The firmware files](#the-firmware-files) |
+| `sdio` | Zero W, 3B | `tinygo build -target=raspberrypi-3b -o sdio.elf ./examples/sdio`. See [Wi-Fi](#wi-fi) |
+| `cyw43` | Zero W, 3B | `tinygo build -target=raspberrypi-3b -ldflags="-X 'main.network=NAME' -X 'main.password=PASSWORD'" -o cyw43.elf ./examples/cyw43`. See [Wi-Fi](#wi-fi) |
 
 Copy the ELF file to the boot partition. Then stop the automatic boot and start the program from the U-Boot prompt:
 
@@ -1288,45 +1288,127 @@ If the colors or the edges are not correct, the panel needs other settings. `st7
 
 A 128x64 SPI module on a `pico` needs one more check, because of the note in the upstream driver. The picture must be correct after 128 frames.
 
-### SDIO
+### Wi-Fi
 
-`examples/sdio` needs no connections. Start it from the SD card, and write down the line that it prints.
+This check needs these items:
 
-| Line | Meaning |
+- A Raspberry Pi Zero W or 3B that starts U-Boot, with a serial console. See [How to run a program on a Raspberry Pi](#how-to-run-a-program-on-a-raspberry-pi). A 3B+ or a Zero 2 W has a different Wi-Fi chip.
+- A 2.4 GHz network with WPA2 or no security, and a DHCP server. The chip does not support 5 GHz. The driver does not support WPA3.
+- A computer on the same network, for `ping` and a browser. A guest network often blocks traffic between its devices, so do not use one.
+
+Run all commands in the root of the repository. They are for the 3B. For the Zero W, use `-target=raspberrypi-zero-w`.
+
+Ask the operator for the name and the password of the network. The ELF file contains them, so do not share it. Do not write them in the results.
+
+#### 1. Find the chip
+
+Build the program:
+
+```sh
+tinygo build -target=raspberrypi-3b -o sdio.elf ./examples/sdio
+```
+
+Copy `sdio.elf` to the boot partition. At the U-Boot prompt, type:
+
+```
+fatload mmc 0 ${loadaddr} sdio.elf
+bootelf ${loadaddr}
+```
+
+If `fatload` does not find the card, `mmc list` prints the other numbers.
+
+The correct result is this line. The number of functions can be different:
+
+```
+02d0:a9a6, functions: 2
+```
+
+| Other line | Meaning |
 |---|---|
-| `02d0:a9a6, functions: 2` | Correct. The number of functions can be different |
 | `sd: no reply` | The chip has no power or no 32 kHz clock, or a pin is not correct |
 | `sd: reply or data is not correct` | The clock or the pull of a pin is not correct |
 | `sd: device is not ready` | The chip has power, but the 32 kHz clock is possibly off |
 | `sd: controller does not respond` | The controller has no power or no clock |
 
-Start it 10 times. The result must be the same each time.
+Reset the board and start the program again, 10 times in total. The line must be the same each time. If it is not correct, stop here and report it. Step 2 cannot pass.
 
-Then start `examples/cyw43`. It needs a 2.4 GHz network with WPA2 and a DHCP server.
+#### 2. Join the network
 
-| Line | Meaning |
+Download the three files with the commands in [The firmware files](#the-firmware-files). Then check them. A different size shows that the download is not correct:
+
+```sh
+wc -c examples/cyw43/firmware.bin examples/cyw43/settings.txt examples/cyw43/channels.bin
+```
+
+```
+399344 examples/cyw43/firmware.bin
+  1121 examples/cyw43/settings.txt
+  4733 examples/cyw43/channels.bin
+```
+
+Build the program with the name and the password. The single quotes are necessary if one of them has a space. For a network without security, do not set `main.password`.
+
+```sh
+tinygo build -target=raspberrypi-3b -ldflags="-X 'main.network=NAME' -X 'main.password=PASSWORD'" -o cyw43.elf ./examples/cyw43
+```
+
+Copy `cyw43.elf` to the boot partition and start it as in step 1. The correct result has these lines, with different numbers:
+
+```
+the Wi-Fi started in 900 ms
+joining NAME
+link true
+asking for an address
+open http://192.168.1.50
+```
+
+The time is an example. Record the time of the board.
+
+| Other line | Meaning |
 |---|---|
-| `the Wi-Fi started in`, and a time | The firmware runs, and accepts requests |
 | `sd: reply or data is not correct` | The data wires or 25 MHz are not correct, because `examples/sdio` uses only the command wire |
-| `cyw43: clock does not start` | The crystal of the chip does not run |
+| `sd: device is not ready` | The processor of the chip runs, but the firmware did not make function 2 ready |
 | `cyw43: not a BCM43430` | The board has a different Wi-Fi chip |
+| `cyw43: clock does not start` | The crystal of the chip does not run |
 | `cyw43: core does not respond` | An address of a core is not correct |
 | `cyw43: firmware does not start` | The processor does not run, or a file is not correct |
-| `sd: device is not ready` | The processor runs, but the firmware did not make function 2 ready |
 | `cyw43: chip does not reply` | Function 2 or its queue is not correct |
 | `cyw43: chip refuses`, a name and a status | This firmware does not have the request |
+| `cyw43: firmware stopped` | The firmware had an error |
+| `cyw43: password must have 8 to 63 characters` | The program has an incorrect password |
 | `cyw43: no such network` | The name is not correct, or the network is only on 5 GHz |
+| `cyw43: network refuses the connection` | The network does not accept WPA2, or does not accept this board |
 | `cyw43: password is not correct` | The keys were not accepted |
+| `cyw43: no connection in 10 seconds` | The network did not complete the connection |
+| `asking for an address`, again each 5 seconds | The DHCP server does not answer, or frames do not arrive |
 
-Start it 10 times too. The time must be almost the same. Then do these checks:
+An error before `joining` stops the program. After an error from `joining`, the program tries again each 5 seconds.
+
+#### 3. Use the network
+
+Do these checks when the program prints the address. `ADDRESS` is that address.
 
 | Check | Expected result |
 |---|---|
-| `ping -s 1472` with the address that the program prints | Replies |
-| Open the address in a browser, and reload it 20 times | The page, with a higher request number each time |
-| Use an incorrect password | `cyw43: password is not correct` |
-| Turn the access point off, and then on after a minute | `link false`, and then a new connection |
-| Connect a second board to the same network | Its address is different |
+| `ping -c 20 ADDRESS` | 20 replies. Record the average time |
+| `ping -c 20 -s 1472 ADDRESS` | 20 replies. This is the longest frame |
+| Open `http://ADDRESS` in a browser, and reload it 20 times | The page `Hello from TinyGo`, with a higher request number each time |
+| Do not use the board for 10 minutes, and then use `ping` again | Replies |
+| Turn the access point off, and on again after a minute | `link false`. Then errors, and then `link true` and an address |
+| Reset the board and start the program, 10 times in total | An address each time. The start time is almost the same |
+| Build with an incorrect password of 8 or more characters | `cyw43: password is not correct` |
+| Start a second board on the same network, if there is one | Its address is different, and the two boards reply at the same time |
+
+#### 4. Report
+
+Record these items for each board:
+
+1. The board, and its revision from the text on the board.
+2. The output of `git log -1 --format=%h` in `ndm`, and of `tinygo version`.
+3. The complete console output of steps 1 and 2, without the name of the network.
+4. The result of each check in step 3.
+
+If a check fails, start the program again before you change something. Record if the result is the same.
 
 ### PICO-8
 
