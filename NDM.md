@@ -1,6 +1,6 @@
 # New driver model
 
-Status: draft 37, 2026-12-28. This is the design for the `ndm` branch. The USB host code and its design are in a separate module.
+Status: draft 38, 2026-12-28. This is the design for the `ndm` branch. The USB host code and its design are in a separate module.
 
 | Package | State |
 |---|---|
@@ -64,7 +64,8 @@ These apply to the Raspberry Pi and the BeagleBone Black.
 A program constructs a device with a struct literal, or with a helper that returns the value.
 
 - **Construction does not wait or transfer data.** A helper has no error result.
-- **Construction does not write registers.** A file for a board can then declare all the devices of the board, and a device that a program does not use has no effect. A GPIO pin follows this rule too. See [GPIO pin](#gpio-pin).
+- **The definition of a pin or of a bus does not write registers.** A file for a board can then define all the pins and the buses of the board. A bus starts on its first transfer.
+- **The definition of a device sets up its pins.** A program defines only the devices that it uses. See [Pins in a device](#pins-in-a-device).
 - **An incorrect pin number is an error in the source,** and the helper panics.
 - **A required value is a parameter of a helper.** Go accepts a literal with missing fields, so a literal alone cannot enforce a required value.
 - **An optional value is an exported field.** Its zero value is a documented default.
@@ -107,7 +108,7 @@ func (b *Buffer) Invalidate(n int)
 
 ## GPIO pin
 
-**This section is a design. The code still has `NewOutput`, which sets up the pin during construction.**
+**This section is a design. The code still has `NewOutput`, which defines and sets up a pin in one step.**
 
 A pin describes the properties of a GPIO pin: its bank or port, its index and its polarity. It does not operate the pin.
 
@@ -122,40 +123,79 @@ led := LED.Output()
 led.Set(true)
 ```
 
-- **`NewPin` writes no registers.** It panics if the chip does not have that pin number.
+There are two rules:
+
+1. **An operation on a GPIO pin of the chip compiles to one volatile register operation.** Without this, the design cannot replace `machine.Pin`.
+2. **The definition of a pin does not write registers.** A file for a board can then define all the pins of the board.
+
+The details are:
+
+- **`NewPin` panics if the chip does not have that pin number.**
 - **`Pin` has no `Set` and no `Get`.** They are methods of the result of `Output` or `Input`. A program that does not set up its pin does not compile.
 - **`Output` sets the pin to inactive, then enables the output.**
-- **`Set(true)` makes the signal active.** For an active-low pin, that is a low level. The code that uses the pin does not need to know the polarity. `machine.Pin.Set(true)` means a high level, so an existing driver must change when it receives a `gpio.Pin`.
+- **`Set(true)` makes the signal active.** For an active-low pin, that is a low level. The code that uses the pin does not need to know the polarity. `machine.Pin.Set(true)` means a high level, so an existing driver must change when it receives an output of `gpio`.
 - **A method for a feature exists only on a chip that has the feature.** An example is `InputPullUp`. On a chip without pull-ups, a program that calls it does not compile.
-- **The zero value is no pin.** `Valid` reports whether there is a pin. A device uses it for an optional pin.
 - **There is no ownership check.** U-Boot records the owner of each pin, because its device tree and its shell select pins at run time. A TinyGo program names its pins in its source. `machine.Pin` has no check either.
 
 ### Pins in a device
 
-A device has a `Pin` field for each pin, and sets up the pins in its `Start`. The results are in fields that are not exported.
+A device receives pins that are already configured. The program configures them in the definition of the device.
 
 ```go
-type Device struct {
-	DC    gpio.Pin // active for data, inactive for commands
-	Reset gpio.Pin // optional
-
-	dc, reset gpio.OutputPin
-}
-
-func (d *Device) Start() error {
-	d.dc = d.DC.Output()
-	if d.Reset.Valid() {
-		d.reset = d.Reset.Output()
-	}
+var display = &st7789.Device{
+	DC: gpio.NewPin(20, gpio.ActiveHigh).Output(),
 	...
 }
 ```
 
-`spi.Do` sets up the CS pin of a connection before its first transfer.
+- **The driver does not configure a pin.** So it does not need to know the type of the pin, or if the board has an external pull-up.
+- **An optional pin is `nil`** if the board does not have it.
+- **The CS pins of all the devices are inactive before `main` runs,** if the devices are package variables. The CS pin of a device that the program does not define is not configured. This is the same with `machine.Pin`. A program can call `Output` on such a pin.
+
+**The definition of a device activates its pins, also if the program does not use the device.** So a file for a board defines pins and buses, and the program defines the devices.
+
+Programs do this today. I counted the 206 example programs of `x/drivers`:
+
+| Source of the external device | Programs |
+|---|---|
+| The program defines it | 179 |
+| A function returns the device of the board, for example `probe.Probe` | 24 |
+| A package variable | 1 |
+| The program has no external device | 3 |
+
+One program is in two rows. The `machine` package defines only devices that are part of the chip. If a package supplies an external device of a board, it uses a function.
+
+```go
+var display *st7789.Device
+
+func Display() *st7789.Device {
+	if display == nil {
+		display = &st7789.Device{...}
+	}
+	return display
+}
+```
+
+- **The device is active only if the program calls the function.** If not, the function is not in the program.
+- **The function stores the device, and returns the same one each time.** `sync.OnceValue` does this too, but adds 1624 bytes of flash on the `pico` and 5141 on the `arduino`.
+- **`Set` in the driver is then not one operation,** because the program makes the device at run time. This is also true if the function does not store the device. For a display this has little effect, because the SPI transfers use most of the time.
+
+### Types of pins
+
+A pin can be part of the chip, of the firmware of a Raspberry Pi, or of an I2C expander. Each one has its own types.
+
+```go
+func (p BCM283xPin) Output() BCM283xOutputPin
+func (p FirmwarePin) Output() FirmwareOutputPin
+```
+
+- **`NewPin`, `Output` and `Input` return concrete types.** The code that uses a value defines the interface that it needs. For `DC`, this is an interface with only `Set`.
+- **A pin of the chip contains no pointer,** so it is not a root of the garbage collector. Only a pin of an expander contains a pointer to its device.
+- **The value that operates a pin must not be larger than a pointer.** If it is larger, its conversion to an interface at run time allocates memory.
 
 ### Change of direction
 
-A program can use one pin as an output and then as an input. It retains the `Pin`, and calls `Output` or `Input` for each change. A keypad without diodes needs this.
+A program can use one pin as an output and then as an input. It retains the pin, and calls `Output` or `Input` for each change. A keypad without diodes needs this.
 
 ```go
 row.Output().Set(true)
@@ -165,53 +205,33 @@ in := row.Input()
 
 After `Input`, the program must not use an earlier result of `Output`. The compiler does not detect this.
 
-### The pin is opaque
-
-```go
-type Pin struct{ pin bits }
-```
-
-Each chip has its own type for `bits`. A program cannot depend on it.
-
-| Chip | `bits` | Contents |
-|---|---|---|
-| ATmega328P | `uint8` | 5 bits for the number, 1 for valid, 1 for the polarity |
-| RP2040 | `uint32` | The same, with space for more |
-| AM335x | `uint32` | 7 bits for the number, from 0 to 127. GPIO1_21 is 53 |
-| BCM283x | `uint32` | The number, and 1 bit for a pin of the firmware |
-
-The result of `Output` can have a different form. On the ATmega328P it contains the address of the port and the mask, so `Set` does not calculate them.
-
-A test on the host needs pins that record their changes. On the host, `bits` contains a reference to such a pin.
-
 ### Result
 
-I compared a prototype with the present code. The sizes are flash in bytes.
+I compiled a driver with one pin, and a method that only calls `Set(true)`. The table has the number of instructions of this method, with the return.
 
-| Program | Target | Present | `Pin` |
-|---|---|---|---|
-| One LED | `pico` | 9848 | 9848 |
-| One LED, from a file with an LED, 16 more pins and a display | `pico` | 10184 | 9848 |
-| The display from that file | `pico` | 13400 | 13544 |
-| One LED | `arduino` | 928 | 928 |
-| Six pins | `arduino` | 816 | 816 |
-| One pin, and one pin in a device | `arduino` | 800 | 848 |
+| The field of the driver | `pico` | `arduino` |
+|---|---|---|
+| A `machine.Pin` | 5 | 2 |
+| The result of `NewOutput`, as in the present code | 5 | 2 |
+| The result of `NewPin(...).Output()` | 5 | 2 |
+| A pin that `Start` configures. `Start` stores the concrete result in a second field | 9 | 15 |
+| The same, and the second field is an interface | 17 | 24 |
 
-- **`Set` compiles to one store if the compiler knows the pin.** On the ATmega328P this is one `sbi` or `cbi` instruction. It applies to a result of `Output` in a local variable.
-- **In a device, `Set` reads the pin from RAM.** `Start` stores the result of `Output` at run time, so the compiler does not know the pin. On the present code a static pin in one device compiles to one store.
-- **On the ATmega328P, `Set` in a device is not atomic.** It reads the port, changes one bit and writes the port. An interrupt handler must not change a pin of the same port. `machine.Pin` has the same limit when the pin is not a constant.
-- **On the ATmega328P, `Set` and `Output` must not call other functions that take the pin.** If they do, `-opt=z` does not evaluate the pin at compile time.
+- **In the first three rows, `Set` is one store on the `pico`, and one `sbi` instruction on the `arduino`.** The field does not change after the definition of the device, so the compiler knows the pin. An interface does not prevent this.
+- **A driver must not store the result of `Output` in `Start`.** The compiler then does not know the pin, and the method decodes it at run time. On the ATmega328P, the operation is also not atomic. The cause is the store at run time and not the interface.
+- **A pin of a different type in the same program does not change the first three rows.**
+- **Two devices that share a driver decode their pins at run time.** The same occurs with `machine.Pin`, because one method operates two pins.
+- **The program for the `pico` is byte-identical** with `NewOutput` and with `NewPin(...).Output()`.
 
-`TestOutputOneStore` must check a local result of `Output`, and no longer a static pin in a device.
+`TestOutputOneStore` must check `NewPin(...).Output()` in a device. On the ATmega328P, my first version of `Output` did not have this result, because the compiler did not evaluate it.
 
 ### Not solved
 
-- **Two devices on one SPI bus.** The CS pin of a device is not an output before its first transfer. If the level of the pin is low, that device can answer a transfer to the other one. A program must set up both pins before the first transfer. A function in `spi` can do this.
-- **Pins of an I2C expander.** `Pin` has no space for a reference to the expander. No driver on this branch needs one.
+- **A pin of an expander in a package variable.** Its `Output` uses the I2C bus before `main` runs. I did not test this.
 
 ### Banks
 
-`gpio.Bank` remains for the REPL, which selects pins at run time. `Output` and `Input` of a bank use the same setup as a `Pin`.
+`gpio.Bank` remains for the REPL, which selects pins at run time. `Output` and `Input` of a bank use the same setup as the methods of a pin.
 
 - **`State` reads the function and the level of a pin,** and does not change the pin. The REPL uses it to show all the pins.
 - **The AM335x has four banks of 32 pins.** `New(1)` returns bank 1, and its pin 21 is GPIO1_21 in the documents of the chip.
@@ -224,24 +244,24 @@ A logic analyser showed the correct pulses from the REPL, with the last pin as a
 ### Open-drain pins
 
 ```go
-type OpenDrain interface {
-	Set(low bool)
-	Get() (low bool)
-}
+wire := gpio.NewPin(6, gpio.ActiveLow).OpenDrain()
+wire.Set(true)    // pull the wire low
+low := wire.Get() // true if this pin or a device pulls it low
 ```
 
-The I2C bus in software needs pins that it can pull low, release and read. `Pin.OpenDrain` releases the pin and enables its pull-up. It does not use the polarity, because only a low level is active on such a wire.
+The I2C bus in software needs pins that it can pull low, release and read. `OpenDrain` releases the pin and enables its pull-up. It does not use the polarity, because only a low level is active on such a wire.
 
-On the RP2040, `Pin.InputPullUp` returns an input pin for a switch to ground. The ATmega328P has no inputs. There are no other pulls.
+On the RP2040, `InputPullUp` returns an input pin for a switch to ground. The ATmega328P has no inputs. There are no other pulls.
 
 ### Pin interrupts
 
 The RP2040 is the first chip, and the rotary encoder in `encoders` is the first device.
 
+The result of `Input` has one more method on a chip with pin interrupts. A driver that needs it defines an interface with these methods.
+
 ```go
-// Interrupt is an input that calls a function when its signal changes.
-type Interrupt interface {
-	Input
+type interrupt interface {
+	Get() (active bool)
 
 	// OnChange selects the function to call, or none if it is nil.
 	// The function runs in an interrupt handler.
@@ -264,12 +284,12 @@ type Interrupt interface {
 
 ```go
 var knob = &encoders.Quadrature{
-	A: gpio.NewPin(17, gpio.ActiveLow),
-	B: gpio.NewPin(18, gpio.ActiveLow),
+	A: gpio.NewPin(17, gpio.ActiveLow).InputPullUp(),
+	B: gpio.NewPin(18, gpio.ActiveLow).InputPullUp(),
 }
 ```
 
-Its `Start` calls `InputPullUp` on the two pins, because the switches of an encoder connect them to ground.
+The program calls `InputPullUp`, because the switches of an encoder connect the pins to ground. On a board with external resistors, it calls `Input`.
 
 - **The handler is not a parameter of the constructor.** It is a method of the device that contains the pin, and Go reports an initialization cycle. A change could also occur before the device is ready.
 - **`OnChange` returns an error,** because a chip can have fewer interrupt channels than pins. The nRF52 has 8.
@@ -311,11 +331,11 @@ var SPI0 spi.Bus = spi.NewPL022(rp.SPI0, 18, 19, 16) // SCK, SDO, SDI
 var Display = &st7735.Device{
 	Conn: spi.Conn{
 		Bus:       SPI0,
-		CS:        gpio.NewPin(17, gpio.ActiveLow),
+		CS:        gpio.NewPin(17, gpio.ActiveLow).Output(),
 		Frequency: 8_000_000,
 	},
-	DC:    gpio.NewPin(20, gpio.ActiveHigh),
-	Reset: gpio.NewPin(21, gpio.ActiveLow),
+	DC:    gpio.NewPin(20, gpio.ActiveHigh).Output(),
+	Reset: gpio.NewPin(21, gpio.ActiveLow).Output(),
 }
 ```
 
