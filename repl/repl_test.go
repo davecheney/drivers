@@ -9,9 +9,7 @@ import (
 
 	"tinygo.org/x/drivers"
 	"tinygo.org/x/drivers/i2c"
-	"tinygo.org/x/drivers/internal/usbtest"
 	"tinygo.org/x/drivers/spi"
-	"tinygo.org/x/drivers/usbhcd"
 )
 
 type fakePort struct {
@@ -249,32 +247,6 @@ func TestI2C(t *testing.T) {
 		}
 		if bus.log != test.log {
 			t.Errorf("%s: transfers are %q, want %q", test.in, bus.log, test.log)
-		}
-	}
-}
-
-func TestUSB(t *testing.T) {
-	b := usbtest.NewBus(t)
-	hub := usbtest.NewHub(usbhcd.High, 2)
-	b.PlugHub(hub, 2, &usbtest.Device{Speed: usbhcd.Low, Vendor: 0x46d, Product: 0xc31c, NumInterfaces: 2,
-		Interfaces: []byte{9, 4, 0, 0, 0, 3, 1, 1, 0, 9, 4, 1, 0, 0, 255, 0, 0, 0}})
-	b.Plug(hub)
-	h := &usbhcd.Host{Controller: b}
-	h.Start()
-	if err := h.Poll(); err != nil {
-		t.Fatal(err)
-	}
-	for _, test := range []struct{ in, out string }{
-		{"usb", "0: 2 devices\r\n"},
-		{"usb 0 tree", "1: 1234:0001 high speed, class 9\r\n  2: 046d:c31c low speed, class 3 255\r\n"},
-		{"usb 0", "usage: usb [<index> tree]\r\n"},
-		{"usb 0 reset", "usage: usb [<index> tree]\r\n"},
-	} {
-		port := &fakePort{in: []byte(test.in + "\r")}
-		r := REPL{Port: port, Commands: []Command{USB(h)}}
-		r.Poll()
-		if want := test.in + "\r\n" + test.out + "> "; string(port.out) != want {
-			t.Errorf("%s: output is %q, want %q", test.in, port.out, want)
 		}
 	}
 }

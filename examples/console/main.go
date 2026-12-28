@@ -1,7 +1,7 @@
 //go:build beaglebone_black
 
 // This example shows a REPL on an HDMI monitor and on the serial port of a BeagleBone Black.
-// The input comes from a USB keyboard and from the serial port.
+// The input comes from the serial port.
 package main
 
 import (
@@ -14,53 +14,23 @@ import (
 	"tinygo.org/x/drivers/i2c"
 	"tinygo.org/x/drivers/repl"
 	"tinygo.org/x/drivers/tda19988"
-	"tinygo.org/x/drivers/usbhcd"
-	"tinygo.org/x/drivers/usbhid"
 	"tinygo.org/x/tinyfont/freemono"
 )
 
 var (
 	i2c0 = i2c.NewAM335x(0, 400_000)
 	hdmi = &tda19988.Device{Bus: i2c0}
-
-	keyboard = &usbhid.Keyboard{}
-	usb      = &usbhcd.Host{
-		Controller: usbhcd.NewMUSB1(),
-		Drivers:    []usbhcd.Driver{keyboard},
-	}
 )
 
-// terminal is a serial port, and also a screen with a keyboard.
+// terminal is a serial port that also writes to a screen.
 type terminal struct {
 	repl.Port
 	screen *console.Device[uint16]
-	key    byte // the next character from the keyboard, or 0
 }
 
 func (t *terminal) Write(p []byte) (int, error) {
 	t.screen.Write(p)
 	return t.Port.Write(p)
-}
-
-func (t *terminal) Buffered() int {
-	for t.key == 0 {
-		event, ok := keyboard.Read()
-		if !ok {
-			return t.Port.Buffered()
-		}
-		if event.Pressed {
-			t.key = byte(event.Rune())
-		}
-	}
-	return 1 + t.Port.Buffered()
-}
-
-func (t *terminal) ReadByte() (byte, error) {
-	if key := t.key; key != 0 {
-		t.key = 0
-		return key, nil
-	}
-	return t.Port.ReadByte()
 }
 
 func main() {
@@ -78,16 +48,9 @@ func main() {
 		Commands: []repl.Command{
 			repl.GPIO(gpio.New(0), gpio.New(1), gpio.New(2), gpio.New(3)),
 			repl.I2C(i2c0),
-			repl.USB(usb),
 		},
 	}
-	if err := usb.Start(); err != nil {
-		println(err.Error())
-	}
 	for {
-		if err := usb.Poll(); err != nil {
-			port.Write([]byte(err.Error() + "\r\n"))
-		}
 		console.Poll()
 		time.Sleep(time.Millisecond)
 	}

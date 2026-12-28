@@ -1,6 +1,6 @@
-# New driver model: GPIO, SPI, I2C, REPL and DWC2 USB host
+# New driver model
 
-Status: draft 35, 2026-12-27. This is the design for the `ndm` branch.
+Status: draft 36, 2026-12-28. This is the design for the `ndm` branch. The USB host code and its design are in a separate module.
 
 | Package | State |
 |---|---|
@@ -12,10 +12,7 @@ Status: draft 35, 2026-12-27. This is the design for the `ndm` branch.
 | `tmp102` | Uses `i2c.Conn` |
 | `ssd1306` | Uses `i2c.Conn` or `spi.Conn` |
 | `dma` | Buffers for the BCM283x |
-| `usbhcd` | Hubs, and the DWC2 controller |
-| `usbhid`, `usbmsc` | Keyboard, mouse and disk |
 | `encoders` | A rotary encoder on two `gpio.Interrupt` pins |
-| `eth` | The LAN9512 and LAN9514 of the Raspberry Pi |
 | `sdhcd` | The SDHCI controller of the BCM283x, and the registers and data of SDIO devices. See [SDIO](#sdio) |
 | `cyw43` | Starts the firmware of the BCM43430 Wi-Fi chip. No network yet. See [SDIO](#sdio) |
 | `sdcard`, `block` | Design only, not agreed, on hold. See [Storage](#storage) |
@@ -23,40 +20,24 @@ Status: draft 35, 2026-12-27. This is the design for the `ndm` branch.
 
 ## Goal
 
-This design has eight parts. The driver parts use the same rules for construction and `Start`.
+This design has six parts. The driver parts use the same rules for construction and `Start`.
 
 - **A GPIO output pin** is the small proof. It shows that a driver behind an interface can cost the same as `machine.Pin`.
 - **An SPI bus with an ST7735 display** shows how a device uses a bus.
 - **An I2C bus with a TMP102 temperature sensor** shows a bus where each transfer is a complete transaction.
 - **A REPL** operates the devices from a serial terminal, for experiments.
-- **USB host** is the main work.
 - **An SD card** shows a device that a program opens at run time.
 - **A framebuffer** shows a device that is only memory.
-- **Ethernet** shows a USB device that moves frames for a network stack.
-
-A TinyGo program can use a keyboard, a mouse and a disk on the USB port of these boards:
-
-| Board | Chip | Path to the USB ports |
-|---|---|---|
-| Zero W | BCM2835 | DWC2 directly |
-| Pi 1B | BCM2835 | DWC2, then a LAN9512 hub |
-| Pi 2B | BCM2836 | DWC2, then a LAN9514 hub |
-| Pi 3B | BCM2837 | DWC2, then a LAN9514 hub |
-
-All four use the same DWC2 controller, so they need one controller driver.
 
 The GPIO, SPI and I2C parts use the RP2040.
 
-Everything else is out of scope: other USB controllers and other boards.
-
 ## Package rule
 
-**A package is a class of device, as a uclass in U-Boot.** For example, `gpio`, `spi`, `i2c` and `usbhcd`.
+**A package is a class of device, as a uclass in U-Boot.** For example, `gpio`, `spi` and `i2c`.
 
 - **The package has the interface of the class and its helpers.** These are available for all targets.
-- **Each other file is a driver for that class.** For example, `usbhcd/dwc2.go` contains `usbhcd.NewDWC2`, and `spi/pl022.go` contains `spi.NewPL022`.
-- **Build tags select the drivers.** `usbhcd.NewDWC2` is available only for a chip that has this controller.
-- **The names of the USB packages start with `usb`.** So `usbmsc.Disk` is clear without its import path.
+- **Each other file is a driver for that class.** For example, `spi/pl022_rp2040.go` contains `spi.NewPL022`.
+- **Build tags select the drivers.** `spi.NewPL022` is available only for a chip that has this controller.
 
 ## Methods and functions
 
@@ -70,37 +51,13 @@ A new helper then operates with all drivers, and no driver changes.
 
 ## Constraints
 
-These apply to the USB host targets.
+These apply to the Raspberry Pi and the BeagleBone Black.
 
 - **There are no interrupt handlers on these targets.** The driver must poll.
 - **BCM2835 has no goroutines.** The API must work from one loop.
 - **The program inherits its cache and MMU settings from U-Boot.** DMA buffers need cache maintenance.
 
-## USB host design
-
-There are three layers. Each one uses the layer below it through an interface.
-
-| Layer | Contents | Package |
-|---|---|---|
-| Class drivers | Keyboard, mouse, disk | `usbhid`, `usbmsc` |
-| `Host` | Enumeration, addresses, descriptors, hubs | `usbhcd` |
-| `Controller` | DWC2, MUSB | `usbhcd`, `dwc2.go`, `musb.go` |
-
-The program declares them as package variables. There is no registry and no lookup by name.
-
-```go
-var (
-	keyboard = &usbhid.Keyboard{}
-	disk     = &usbmsc.Disk{}
-
-	usb = &usbhcd.Host{
-		Controller: usbhcd.NewDWC2(),
-		Drivers:    []usbhcd.Driver{keyboard, disk},
-	}
-)
-```
-
-### Construction
+## Construction
 
 **A reference to a device is a reference to a fully configured device.** The configuration is part of the value, and there is no `Configure` method.
 
@@ -113,9 +70,9 @@ A program constructs a device with a struct literal, or with a helper that retur
 - **An optional value is an exported field.** Its zero value is a documented default.
 - **State is in fields that are not exported.** Their zero value is correct.
 
-`NewDWC2` has no parameters. Each supported chip has one controller, at an address that the build tags select.
+A constructor of a controller has no parameters if the chip has one controller. The build tags then select its address. `sdhcd.NewSDHCI` is an example.
 
-### Start
+## Start
 
 A device has a `Start` method only if its setup waits, transfers data or can fail at run time.
 
@@ -123,82 +80,17 @@ A device has a `Start` method only if its setup waits, transfers data or can fai
 
 ```go
 func main() {
-	if err := usb.Start(); err != nil {
+	if err := display.Start(); err != nil {
 		println(err.Error())
 		return
 	}
-	for {
-		if err := usb.Poll(); err != nil {
-			println(err.Error())
-		}
-		// use keyboard and disk
-	}
+	...
 }
 ```
 
-- **`Start` is in the `Controller` interface,** because it is the same for each driver. `Host.Start` starts its controller, so the program cannot start them in the wrong order.
-- **`Host.Start` does not enumerate.** `Poll` checks the ports, and enumerates a device when it finds one. This takes more than 100 ms.
-- **The program does not start a USB device,** because a person can plug it in at any time. `Host` calls `Attach` and `Detach` instead. `keyboard` is fully configured without a keyboard. It has no device until `Attach`.
-- **`Poll` returns the error of a device that does not attach.** It tries each device two times, and then again only after a person connects it again.
+## DMA buffers
 
-### Controller
-
-```go
-type Controller interface {
-	Start() error
-	Port() PortStatus
-	ResetPort() error
-	Control(d *Device, s Setup, data []byte) (int, error)
-	Transfer(ep *Endpoint, data []byte) (int, error)
-}
-```
-
-- `Transfer` on a bulk endpoint waits for completion, with a timeout.
-- `Transfer` on an interrupt endpoint has one packet, and returns `ErrNAK` immediately if the device has no data.
-- `Device` contains its parent hub and port, because split transactions need them.
-
-### There is no root hub
-
-**A controller has a port. A hub is a device that has more ports.** `Host` does not show the controller as a hub, and `usb 0 tree` starts at the first device. That device has address 1 and no parent.
-
-Linux and U-Boot show each controller as a root hub. This is a convention of their software, and USB does not require it. No packet goes to a root hub, because the root port is a register of the controller. The driver answers the hub requests itself, with descriptors that it supplies.
-
-- **The convention has value for Linux.** One hub driver operates all ports, and programs see all ports in the same way.
-- **It has little value here.** `Port` and `ResetPort` are two small methods, and the root port and the hubs use the same code to attach a device.
-- **The DWC2 and the MUSB have one root port.** For a controller with more, for example xHCI, the interface needs the number of ports, and a port number in both methods.
-
-### USB test package
-
-`internal/usbtest` has a simulated controller, hubs and devices. The tests of `usbhcd`, `usbhid` and `usbmsc` use it.
-
-### Class drivers
-
-```go
-type Driver interface {
-	Match(i *Interface) bool
-	Attach(h *Host, i *Interface) error
-	Detach()
-	Poll(h *Host)
-}
-```
-
-A person plugs in devices, so some matching happens at run time. `Host` offers each interface of a new device to the drivers in its list. The first free driver that matches it owns it.
-
-`Match` and `Attach` are separate, so "not my device" is different from "my device, but it failed". When a device is unplugged, `Host` calls `Detach`. For a hub, it detaches the devices below the hub first. A driver with no device returns an error from its methods.
-
-Each driver value handles one device. A program that supports two keyboards lists two `Keyboard` values. `Host` records which driver has a device, so a driver does not check this.
-
-**`Host` operates the hubs itself.** A program does not list them, so it does not need to know how many hubs there are.
-
-| Driver | Protocol | API for programs |
-|---|---|---|
-| `usbhid.Keyboard` | HID boot | `Read` returns the next key event |
-| `usbhid.Mouse` | HID boot | `Read` returns the motion and the buttons |
-| `usbmsc.Disk` | Bulk-only, SCSI | `Size`, `ReadBlocks` and `WriteBlocks` |
-
-### DMA buffers
-
-The DWC2 has its own DMA engine, so it does not use a DMA channel of the chip. It needs memory that it can share with the program.
+A device with its own DMA engine needs memory that it can share with the program.
 
 ```go
 func NewBuffer(size int) *Buffer
@@ -212,32 +104,6 @@ func (b *Buffer) Invalidate(n int)
 - **The buffer contains only whole cache lines.** Otherwise, `Invalidate` can remove data of other variables from the cache.
 - **`Address` returns the address on the bus of the device.** It is different from the address in the program on the BCM283x.
 - **DMA channels are not in this package yet.** They will come with the first driver that needs one, for example SPI.
-
-### DWC2 driver
-
-The driver uses one host channel, one `dma.Buffer` and no interrupts. U-Boot has the same design in `drivers/usb/host/dwc2.c`. It copies the data, so a program can use any slice.
-
-`GAHBCFG` has the value of the Linux driver for this chip. Its bit 4 makes the controller wait until its data is in memory. U-Boot does not set this bit.
-
-**Split transactions are the difficult part.** The hub on the Pi 1B, 2B and 3B is high-speed, and most keyboards and mice are low-speed or full-speed. The hub translates between them. High-speed disks do not need this, and the Zero W does not need it for a device directly in its port.
-
-A split transfer has two parts for each packet. The start split sends the request to the hub, and complete splits ask for the result.
-
-- **For control and bulk transfers, the time is not important.** The driver repeats the complete split until the hub has a result.
-- **For interrupt transfers, the hub retains the result for a short time.** The driver starts in one of the first 4 microframes of a frame. It then asks in the second, third and fourth microframe after the start. So a poll of a keyboard can wait for up to 1 ms.
-- **After an error, the driver clears the buffer of the hub.** Otherwise the hub can refuse the transfers of other devices.
-- **`usbhcd/dwc2_transfer.go` contains this logic without registers.** Its tests simulate the hub and its microframes, because QEMU has no split transactions.
-
-### MUSB driver
-
-The AM335x has two controllers from Mentor Graphics. `NewMUSB1` returns the one of the type A connector of the BeagleBone Black. The host, the hubs and the class drivers did not change for it.
-
-- **Each endpoint of a device has its own channel.** The controller has 15 channels, and also one for control transfers. A channel is free again when a different device receives the address.
-- **An interrupt request stays active between polls.** The controller asks the keyboard again by itself, so a poll without a report reads only a few registers. The DWC2 driver can wait for up to 1 ms.
-- **The controller does the split transactions.** The driver writes only the address and the port of the hub.
-- **It uses no DMA.** The program copies each packet to or from the FIFO.
-
-A Lenovo keyboard (17ef:6047) works directly in the connector. Hubs, disks and a disconnection are not checked.
 
 ## GPIO pin
 
@@ -654,15 +520,9 @@ The first SDIO device is the Wi-Fi chip of the Zero W and the 3B. Steps 1 and 2 
 
 ### The class is the controller
 
-**`sdhcd` is the class of controllers for the SD bus,** as `usbhcd` is for USB. The bus has a clock, a command wire and data wires. Memory cards, eMMC and SDIO devices connect to it.
+**`sdhcd` is the class of controllers for the SD bus.** The bus has a clock, a command wire and data wires. Memory cards, eMMC and SDIO devices connect to it.
 
 U-Boot and Linux use the name `mmc`, which is an old type of memory card. A Wi-Fi chip is not a memory card.
-
-| USB | SD | Contents |
-|---|---|---|
-| `usbhcd` | `sdhcd` | The controllers, and the commands that all devices use |
-| `usbmsc` | `sdcard` | A memory card |
-| `eth.LAN95xx` | `cyw43` | A network device on the bus |
 
 U-Boot has no SDIO support, so Linux is the reference.
 
@@ -815,7 +675,7 @@ These facts are from `drivers/mmc/bcm2835_sdhci.c` in U-Boot and the device tree
 |---|---|---|
 | 1 | `sdhcd` with `Open`, `ReadByte` and `WriteByte`, and `examples/sdio` | The power, the clocks, the pins and the commands |
 | 2 | Data with CMD53, 4 data wires, 25 MHz, and `cyw43` with the firmware loader | The chip runs its firmware |
-| 3 | `cyw43` with `Send`, `Receive` and `Link` as in `eth.LAN95xx` | `examples/eth` on Wi-Fi |
+| 3 | `cyw43` with `Send`, `Receive` and `Link` | A web server on Wi-Fi |
 
 ### Tests for step 1
 
@@ -918,9 +778,9 @@ func Zero(d Device, start, count int64) error // for the EraseBlocks method of a
 - **The methods of `block.SD` only call `sdcard.Read`, `sdcard.Write` and `block.Zero`.**
 - **A partition is a later addition.** `block.OpenPartition(d Device, number int)` can return a `Device` when a program needs GPT or a second partition.
 
-### Changes to `usbmsc`
+### USB disks
 
-`usbmsc.Disk` attaches to a new disk when a person changes the disk. A mounted filesystem then writes to the wrong disk. The program must open a disk too, for example with `usbmsc.Open(disk)`. The opened value becomes a `block.Device`.
+`usbmsc.Disk` in the USB module attaches to a new disk when a person changes the disk. A mounted filesystem then writes to the wrong disk. The program must open a disk too, for example with `usbmsc.Open(disk)`. The opened value becomes a `block.Device`.
 
 ### Not solved
 
@@ -1056,55 +916,6 @@ err = HDMI.Start(framebuffer.Mode1280x720)
 - **Host tests** check the message to the firmware, and refuse incorrect replies.
 - **QEMU's `raspi1ap` machine** supports the mailbox message. A screenshot shows the result. QEMU has no caches, so it cannot find a missing `Flush`.
 
-## Ethernet
-
-The LAN9512 and the LAN9514 of the Pi 1B, 2B and 3B are a USB hub with an Ethernet device behind it. The device has the USB ID `0424:ec00`.
-
-```go
-nic = &eth.LAN95xx{MAC: eth.VideoCoreMAC}
-
-usb = &usbhcd.Host{
-	Controller: usbhcd.NewDWC2(),
-	Drivers:    []usbhcd.Driver{nic},
-}
-```
-
-```go
-func (d *LAN95xx) Link() bool
-func (d *LAN95xx) Send(frame []byte) error
-func (d *LAN95xx) Receive(frame []byte) (int, error) // 0 if there is no frame
-```
-
-- **The driver moves frames and has no network stack.** The example connects it to `lneto`. Another stack can use the same three methods.
-- **`eth` has no interface.** It has only one driver, and no function that accepts two.
-- **`MAC` is a function,** because the board has no EEPROM for the address. `VideoCoreMAC` asks the firmware for it with tag `0x10003`. The driver calls it when the device attaches.
-- **It is a `usbhcd.Driver`.** It does not know which controller it uses.
-
-### Frames
-
-- **`Receive` does not wait.** The device sends an empty packet when it has no frame. Linux selects NAK instead, but `usbhcd` repeats a bulk transfer after a NAK until its timeout.
-- **One transfer has one frame.** The device can put more frames in one transfer, which is faster and needs a larger buffer. `Receive` accepts more than one frame, but the driver does not request it.
-- **`Send` adds an empty packet if the transfer fills its last USB packet,** as Linux does.
-- **The buffers are part of `LAN95xx`.** `Send` and `Receive` do not allocate memory.
-
-### Link
-
-**`Attach` does not wait for a cable.** `Poll` reads the PHY one time each second. When there is a link, it sets the device to full or half duplex, as the PHY agreed with the other end.
-
-### Example
-
-`examples/eth` operates USB, the driver and the stack from one loop, because the BCM2835 has no goroutines in TinyGo. It has one connection at a time. It does not renew its address.
-
-### Tests
-
-- **Host tests** use a simulated LAN95xx on the bus of `internal/usbtest`. It refuses registers and frames that the device does not accept.
-- **QEMU has no LAN95xx.** It checks only the start of the example and the request for the MAC address.
-
-### Later
-
-- **Other devices,** for example CDC Ethernet, or the CPSW of the BeagleBone Black. The second one shows whether `eth` needs an interface.
-- **More frames in one transfer,** if the speed is important.
-
 ## Console
 
 `console` shows text on a framebuffer. It is a device that takes a `Buffer`, as an SPI display takes a `spi.Conn`.
@@ -1125,7 +936,7 @@ screen.Write([]byte("hello\n"))
 
 `framebuffer.EDIDMode` returns the best mode of a monitor from its EDID. A mode of a different size is not sharp, because the monitor scales it.
 
-`examples/console` shows a REPL on the monitor of a BeagleBone Black and on its serial port. The input comes from a USB keyboard and from the serial port. A key that a person holds down does not repeat, because the keyboard leaves this to the host.
+`examples/console` shows a REPL on the monitor of a BeagleBone Black and on its serial port. The input comes from the serial port.
 
 ### Not solved
 
@@ -1134,7 +945,7 @@ screen.Write([]byte("hello\n"))
 
 ## REPL
 
-A REPL lets a person operate the devices of a program from a serial terminal. U-Boot has the same type of commands: `gpio`, `i2c`, `spi`, `sf` and `usb`. When we add a device to `ndm`, we can add a command to experiment with it.
+A REPL lets a person operate the devices of a program from a serial terminal. U-Boot has the same type of commands: `gpio`, `i2c`, `spi` and `sf`. When we add a device to `ndm`, we can add a command to experiment with it.
 
 ```
 > gpio
@@ -1172,14 +983,13 @@ var Console = &repl.REPL{
 - **A command without arguments prints the list,** with the pins of each device.
 - **The index is always necessary,** also with one device. Without this rule, `spi 0 2a` has two meanings.
 - **For `spi`, the index selects a device and not a bus,** because a transfer needs a CS pin and a speed. `spi 0 m3 9f` uses mode 3.
-- **For `usb`, the index selects a host.** `usb 0 tree` prints its devices.
 - **For `i2c`, the index selects a bus,** and the person types the address. The scan needs this. It sends each address without data, to find also the devices that do not accept reads. `i2c 0 probe 50` does the same for one address.
 - **A register number with 4 digits has 2 bytes.** `i2c 0 read 50 0000 16` reads an EEPROM that needs 2 bytes.
 - **A command is for devices that the program declares.** `repl.Output` operates only the pins in its list.
 - **`repl.GPIO` operates all the pins of a bank.** The index selects the bank, and the next number is the pin. There is no protection: `gpio 0 14 output` stops the serial console of a Raspberry Pi.
 - **A command uses the same interface as a program.** `repl.Output` accepts any `gpio.Output`. A new chip needs no new command.
 - **A new class of device adds one function that returns a `Command`.** A program that does not use it does not contain it.
-- **`Poll` processes the bytes that are available, and does not wait.** The program calls it from its main loop, as it calls `Host.Poll`. This also works on BCM2835, which has no goroutines.
+- **`Poll` processes the bytes that are available, and does not wait.** The program calls it from its main loop. This also works on BCM2835, which has no goroutines.
 - **`Port` is a small interface,** with `Buffered`, `ReadByte` and `Write`. `machine.Serial` implements it, and so can a fake for tests.
 - **An unknown command prints the list of commands.**
 
@@ -1207,21 +1017,6 @@ I measured the first version, with line editing, usage messages and the `Output`
 - **The REPL does not change the cost of the pins.** `LED.Set(true)` is one store in both programs, also when a command uses the same pin.
 - **The REPL adds 6388 bytes of flash.** This is acceptable for experiments, and a program without a REPL has no cost.
 
-## USB tests in QEMU
-
-`examples/usbhcd` and a disk test ran on QEMU's `raspi1ap` machine.
-
-| Test | Result |
-|---|---|
-| Keyboard, mouse or disk directly in the port | Works |
-| Hub with a keyboard, a mouse and a disk | All attach |
-| Disk behind two hubs | Works |
-| Remove a keyboard, and connect one to another port | The free driver receives it |
-| Remove the hub | All drivers detach |
-| Read 299 blocks, write 300 blocks | The checksums match the image |
-
-QEMU does not do the setup that U-Boot does, so its TinyGo source has a small patch for the stack pointer and the UART. QEMU has no caches and no high-speed hub.
-
 ## Where the code lives
 
 All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `ndm`, for new driver model. The fork retains the module path, so its packages can use the other drivers.
@@ -1236,12 +1031,6 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 | `i2c` | `Bus`, `Conn`, the bus in software, and one file for each controller | RP2040, AM335x, ESP32-C3 |
 | `st7735`, `st7789`, `tmp102`, `ssd1306` | The existing drivers, changed to use a `Conn` | all |
 | `dma` | `Buffer`, and one file for each chip family | BCM2835, BCM2836, BCM2837 |
-| `usbhcd` | Interfaces and `Host` | all |
-| `usbhcd`, `dwc2.go` | The controller driver | BCM2835, BCM2836, BCM2837 |
-| `usbhcd`, `musb.go` | The controller driver | AM335x |
-| `usbhid`, `usbmsc` | The class drivers | all |
-| `eth` | `LAN95xx`, a USB driver | all |
-| `eth`, `videocore.go` | The MAC address of the board | BCM2835, BCM2836, BCM2837, BCM2711 |
 | `framebuffer` | `Buffer`, `Flush`, and one file for each controller | BCM2835, BCM2836, BCM2837, BCM2711 |
 | `console` | Text on a `Buffer`, with a font from `tinyfont` | all |
 | `sdhcd` | `Controller`, `Open`, and the registers and data of a device | all |
@@ -1253,8 +1042,6 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 | `examples/lorenz` | The Lorenz attractor | `examples/lorenz/microview.json`, on the MicroView, and `xiao-esp32c3` with an SSD1306 on I2C |
 | `examples/macropad-rp2040` | Shows the keys, the encoder and an I2C scan on the display | `macropad-rp2040` |
 | `examples/macropad-rp2040-synth` | A small synthesizer | `macropad-rp2040` |
-| `examples/usbhcd` | Prints keys, mouse motion and the start of a disk | the four boards |
-| `examples/eth` | A web server that gets its address with DHCP | the 1B, 2B and 3B |
 | `examples/sdio` | Prints the ID of the Wi-Fi chip | the Zero W and the 3B |
 | `examples/cyw43` | Starts the firmware of the Wi-Fi chip | the Zero W and the 3B |
 | `examples/framebuffer` | Colour bars, and a zoom into the Mandelbrot set | the four boards and the Pi 4B |
@@ -1263,7 +1050,7 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 - **The MacroPad examples also use drivers of the old model,** for the NeoPixels and the speaker. `ndm` has no PIO or PWM.
 - **`gpio` uses only `device/...`.** `spi` and `i2c` also call `machine.CPUFrequency`. None of them needs a change to TinyGo.
 - **`spi` and `repl` must not import `fmt`.** `encoding/hex` imports it, and added 42 KB to the SPI example. `strconv.ParseUint` adds 6 KB, because its errors quote the text. Use `internal/ascii` to parse and print numbers.
-- **The USB example needs a TinyGo build with the Pi targets.** TinyGo 0.45.0 does not have them.
+- **The Raspberry Pi examples need a TinyGo build with the Pi targets.** TinyGo 0.45.0 does not have them.
 
 ## Plan
 
@@ -1275,16 +1062,7 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 6. `ssd1306`, which connects to I2C or SPI. This is written and needs the hardware checks.
 7. `framebuffer` with the VideoCore driver. This is written and needs the hardware checks.
 8. Storage. The design is not agreed, and is on hold.
-9. USB host, in these steps:
-
-| Step | Work | Result |
-|---|---|---|
-| 1 | `usbhcd`, with attach and removal in `Poll`, the fake controller and unit tests | Complete |
-| 2 | `dwc2.go`, with cache maintenance. It needs the hardware checks | Keyboard, mouse and disk on the Zero W. High-speed disks on the Pi 1B, 2B and 3B |
-| 3 | Split transactions. They need the hardware checks | Keyboard and mouse on the Pi 1B, 2B and 3B |
-
-10. `eth` with the LAN95xx driver. This is written and needs the hardware checks.
-11. `sdhcd` and Wi-Fi, in the steps of [SDIO](#sdio). Steps 1 and 2 are written and need the hardware checks.
+9. `sdhcd` and Wi-Fi, in the steps of [SDIO](#sdio). Steps 1 and 2 are written and need the hardware checks.
 
 ## Hardware checks
 
@@ -1333,15 +1111,13 @@ The programs start from a 32-bit U-Boot, on the boot partition of the SD card. T
 | `framebuffer` | all | `tinygo build -target=raspberrypi-3b -o fb.elf ./examples/framebuffer` |
 | `framebuffer/mandelbrot`, one core | all | `tinygo build -target=raspberrypi-3b -opt=2 -o mandel.elf ./examples/framebuffer/mandelbrot` |
 | `framebuffer/mandelbrot`, four cores | 2B, 3B, 4B | `tinygo build -target=raspberrypi-3b -scheduler=cores -gc=leaking -opt=2 -o mandel4.elf ./examples/framebuffer/mandelbrot` |
-| `usbhcd` | Zero W, 1B, 2B, 3B | `tinygo build -target=raspberrypi-3b -o usb.elf ./examples/usbhcd` |
-| `eth` | 1B, 2B, 3B | `tinygo build -target=raspberrypi-3b -o eth.elf ./examples/eth` |
 | `sdio` | Zero W, 3B | `tinygo build -target=raspberrypi-3b -o sdio.elf ./examples/sdio` |
 | `cyw43` | Zero W, 3B | `tinygo build -target=raspberrypi-3b -o cyw43.elf ./examples/cyw43`, after the download in [The firmware files](#the-firmware-files) |
 
 Copy the ELF file to the boot partition. Then stop the automatic boot and start the program from the U-Boot prompt:
 
 ```
-fatload mmc 0 ${loadaddr} usb.elf
+fatload mmc 0 ${loadaddr} fb.elf
 bootelf ${loadaddr}
 ```
 
@@ -1437,37 +1213,6 @@ If the colors or the edges are not correct, the panel needs other settings. `st7
 
 A 128x64 SPI module on a `pico` needs one more check, because of the note in the upstream driver. The picture must be correct after 128 frames.
 
-### USB host
-
-`examples/usbhcd` prints `connect a device` when it is ready. The devices need USB, not Bluetooth.
-
-| Board | Connect | Expected result |
-|---|---|---|
-| Zero W | A keyboard | Each key prints two lines, for pressed and released |
-| Zero W | A mouse | Lines with the motion and the buttons |
-| all | A USB 2.0 disk | The number of blocks, and the first 16 bytes. |
-| all | Remove the disk and connect it again | The same lines again |
-| 1B, 2B, 3B | Nothing | `usb 0 tree` prints the hub and the Ethernet device |
-| 1B, 2B, 3B | A keyboard | The same lines as on the Zero W. Type fast for a minute, and look for missing keys |
-| 1B, 2B, 3B | A keyboard, a mouse and a disk together | All three work |
-| 1B, 2B, 3B | Remove the keyboard while a key is pressed | The key is released, and the other devices continue to work |
-
-**The disk test is also the check of the cache maintenance.** If the bytes are different after each start, it is not correct.
-
-### Ethernet
-
-`examples/eth` prints `connect the Ethernet cable` when it is ready. The network needs a DHCP server.
-
-| Check | Expected result |
-|---|---|
-| Connect the cable | `link true`, `asking for an address`, and then `open http://` with the address |
-| `ping` the address for a minute | No packets are lost |
-| `ping -s 1472` | The same. These are the longest frames |
-| `ping -s 462` | The same. The reply and its header fill one USB packet of 512 bytes |
-| Open the address in a browser, and load the page 20 times | The number of the request increases |
-| Remove the cable for five seconds, and connect it again | `link false`, and then the same lines as at the start |
-| Connect to a port that has only 10 Mb/s or half duplex | `ping` loses no packets |
-
 ### SDIO
 
 `examples/sdio` needs no connections. Start it from the SD card, and write down the line that it prints.
@@ -1498,7 +1243,7 @@ Start it 10 times too. The time must be almost the same.
 
 ### PICO-8
 
-`p8pi` uses `framebuffer` and `usbhcd` together. It is in the [pico8](https://github.com/davecheney/pico8) repository, on the `rpi-framebuffer` branch, and it is for the 3B.
+`p8pi` uses `framebuffer` and the USB host code together. It is in the [pico8](https://github.com/davecheney/pico8) repository, on the `rpi-framebuffer` branch, and it is for the 3B.
 
 ```sh
 git clone -b rpi-framebuffer https://github.com/davecheney/pico8
@@ -1506,7 +1251,7 @@ cd pico8/cmd/p8pi
 tinygo build -target=raspberrypi-3b -opt=2 -tags=localcart -o p8pi.elf .
 ```
 
-Without `-tags=localcart`, it runs a small demo in place of Celeste. `go.mod` selects a commit of `ndm`. To test a local change, set its `replace` line to the path of this repository.
+Without `-tags=localcart`, it runs a small demo in place of Celeste. `go.mod` selects a commit of `ndm` that contains the USB host code.
 
 | Check | Expected result |
 |---|---|
@@ -1515,11 +1260,6 @@ Without `-tags=localcart`, it runs a small demo in place of Celeste. `go.mod` se
 | Keyboard | Z or C jumps, X or V dashes, and the arrow keys move |
 | Speed | A `tick` line every 10 seconds. `late` remains 0 |
 
-## Related work
-
-- **#4038** requests USB host support in TinyGo.
-
 ## Open questions
 
-1. Is one device for each driver value acceptable?
-2. Is `Start` the right name? 39 `Device` types in `x/drivers` have a `Configure` method with no parameters, which does the same job.
+1. Is `Start` the right name? 39 `Device` types in `x/drivers` have a `Configure` method with no parameters, which does the same job.
