@@ -1,6 +1,6 @@
 # New driver model
 
-Status: draft 38, 2026-12-28. This is the design for the `ndm` branch. The USB host code and its design are in a separate module.
+Status: draft 39, 2026-12-28. This is the design for the `ndm` branch. The USB host code and its design are in a separate module.
 
 | Package | State |
 |---|---|
@@ -60,6 +60,8 @@ These apply to the Raspberry Pi and the BeagleBone Black.
 ## Construction
 
 **A reference to a device is a reference to a fully configured device.** The configuration is part of the value, and there is no `Configure` method.
+
+**A device is an instance of a driver.** The type of a driver is `Driver`, for example `st7789.Driver`. The code still has `st7789.Device`.
 
 A program constructs a device with a struct literal, or with a helper that returns the value.
 
@@ -142,7 +144,7 @@ The details are:
 A device receives pins that are already configured. The program configures them in the definition of the device.
 
 ```go
-var display = &st7789.Device{
+var display = &st7789.Driver{
 	DC: gpio.NewPin(20, gpio.ActiveHigh).Output(),
 	...
 }
@@ -166,11 +168,11 @@ Programs do this today. I counted the 206 example programs of `x/drivers`:
 One program is in two rows. The `machine` package defines only devices that are part of the chip. If a package supplies an external device of a board, it uses a function.
 
 ```go
-var display *st7789.Device
+var display *st7789.Driver
 
-func Display() *st7789.Device {
+func Display() *st7789.Driver {
 	if display == nil {
-		display = &st7789.Device{...}
+		display = &st7789.Driver{...}
 	}
 	return display
 }
@@ -328,7 +330,7 @@ A bus and its controller are one value, because one controller drives one set of
 ```go
 var SPI0 spi.Bus = spi.NewPL022(rp.SPI0, 18, 19, 16) // SCK, SDO, SDI
 
-var Display = &st7735.Device{
+var Display = &st7735.Driver{
 	Conn: spi.Conn{
 		Bus:       SPI0,
 		CS:        gpio.NewPin(17, gpio.ActiveLow).Output(),
@@ -364,7 +366,7 @@ func Do[T any](c *Conn, mode Mode, arg T, fn func(tx Tx, arg T) error) error
 
 ```go
 d.data = pixels
-err := spi.Do(&d.Conn, spi.Mode0, d, func(tx spi.Tx, d *Device) error {
+err := spi.Do(&d.Conn, spi.Mode0, d, func(tx spi.Tx, d *Driver) error {
 	d.DC.Set(false)
 	if err := tx.Write(d.cmd[:]); err != nil {
 		return err
@@ -406,7 +408,7 @@ A CS pin that is a package variable is inactive before `main` runs. So a device 
 
 ### ST7735
 
-`st7735.Device` is the first driver that uses `Conn`. All its configuration is in exported fields, and a zero size means the default of the model.
+`st7735.Driver` is the first driver that uses `Conn`. All its configuration is in exported fields, and a zero size means the default of the model.
 
 - **Each drawing operation is one transaction.** It contains the window commands and all pixels.
 - **Drawing does not allocate memory.** `Start` allocates a buffer for one line.
@@ -416,11 +418,11 @@ A CS pin that is a package variable is inactive before `main` runs. So a device 
 
 ### ST7789
 
-`st7789.Device` has the same structure as `st7735.Device`. It also has fields for the frame rate, the vertical sync and the gamma.
+`st7789.Driver` has the same structure as `st7735.Driver`. It also has fields for the frame rate, the vertical sync and the gamma.
 
 - **It sends the same bytes as the upstream driver.** I compared 16 combinations of rotation, size and offset. The one difference is a window command without effect, which the new driver does not send.
 - **`Sync` returns an error if the display does not report its scan line.** The upstream driver does not return in that case, for example if the bus has no SDI wire.
-- **`SetColorFormat` is not in this version.** It prevents correct drawing, and `DeviceOf` selects the format.
+- **`SetColorFormat` is not in this version.** It prevents correct drawing, and `DriverOf` selects the format.
 - **`ColumnOffset` and `RowOffset` have no effect with `Rotation0`,** as in the upstream driver. A panel that is not at the start of the memory in that rotation does not display correctly.
 
 `st7735` and `st7789` contain the same code for windows and drawing. A helper for this class of display can replace both copies, after both drivers operate on hardware.
@@ -432,7 +434,7 @@ A CS pin that is a package variable is inactive before `main` runs. So a device 
 ```go
 var I2C0 i2c.Bus = i2c.NewRP2040(rp.I2C0, 4, 5, 400_000) // SDA, SCL, maximum speed
 
-var Temp = &tmp102.Device{Conn: i2c.Conn{Bus: I2C0, Address: tmp102.Address}}
+var Temp = &tmp102.Driver{Conn: i2c.Conn{Bus: I2C0, Address: tmp102.Address}}
 
 type Bus interface {
 	Transfer(address uint8, prefix, w, r []byte) error
@@ -466,19 +468,19 @@ On a BeagleBone Black, `NewAM335x(0, 400_000)` finds the same devices as U-Boot,
 
 On a XIAO ESP32-C3, `NewESP32C3(6, 7, 100_000)` finds an SSD1306 display at address 3c. A test with 3000 transfers of random lengths up to 100 bytes had no errors, at 100 kHz and at 400 kHz. The test also wrote to an address without a device. **The FIFO protection bit, `FIFO_PRT_EN`, must stay on.** Without it, the controller reads more bytes than it sends, and the next transfer sends an incorrect address.
 
-`tmp102.Device` has no `Start`, because the sensor measures from power-on. The example uses 13368 bytes of flash at `-opt=z`, against 10876 with the upstream driver and `machine.I2C`. Most of the difference is the timeout, the error texts and type data.
+`tmp102.Driver` has no `Start`, because the sensor measures from power-on. The example uses 13368 bytes of flash at `-opt=z`, against 10876 with the upstream driver and `machine.I2C`. Most of the difference is the timeout, the error texts and type data.
 
 ### SSD1306
 
-This display controller connects to I2C or SPI. `Device` has one `Conn` field, and its type selects the bus.
+This display controller connects to I2C or SPI. `Driver` has one `Conn` field, and its type selects the bus.
 
 ```go
-var Display = &ssd1306.Device{
+var Display = &ssd1306.Driver{
 	Conn:   &ssd1306.I2C{Bus: I2C0, Address: ssd1306.Address_128_32},
 	Buffer: make([]byte, 128*64/8),
 }
 
-var Display = &ssd1306.Device{
+var Display = &ssd1306.Driver{
 	Conn: &ssd1306.SPI{
 		Conn: spi.Conn{Bus: SPI0, CS: CS, Frequency: 10_000_000},
 		DC:   DC,
@@ -629,10 +631,10 @@ These functions use only `Send` and `SetBus`, so they are the same for all contr
 - **`Enable` starts a function,** and waits for up to 3 seconds until it is ready.
 - **`Read` and `Write` use CMD53.** All full blocks are in one command, up to 511. The remaining bytes are in a second command.
 
-**The program does not call `Open`.** The driver of the device does, because it must first switch the power on. The Wi-Fi chip is always on the board, so its driver is a package variable. It does not have the problem of a memory card that a person can change.
+**The program does not call `Open`.** The driver of the device does, because it must first switch the power on. The Wi-Fi chip is always on the board, so the device is a package variable. It does not have the problem of a memory card that a person can change.
 
 ```go
-var wifi = &cyw43.Device{
+var wifi = &cyw43.Driver{
 	Controller: sdhcd.NewSDHCI(),
 	Power:      gpio.NewFirmware().Output(1, gpio.ActiveHigh),
 	Firmware:   firmware,
@@ -893,7 +895,7 @@ A driver only opens the buffer.
 `OpenLCDC` starts the display controller of the AM335x. The HDMI encoder of the BeagleBone Black is a separate device, `tda19988`, because an LCD cape does not use it.
 
 ```go
-var HDMI = &tda19988.Device{Bus: i2c.NewAM335x(0, 400_000)}
+var HDMI = &tda19988.Driver{Bus: i2c.NewAM335x(0, 400_000)}
 
 fb, err := framebuffer.OpenLCDC[uint16](framebuffer.Mode1280x720)
 ...
