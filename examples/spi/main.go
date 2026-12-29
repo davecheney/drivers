@@ -8,12 +8,16 @@ import (
 	"time"
 
 	"tinygo.org/x/drivers/repl"
-	"tinygo.org/x/drivers/spi"
 	"tinygo.org/x/machine/gpio"
+	"tinygo.org/x/machine/spi"
 )
 
 var (
-	bus spi.Bus = spi.NewPL022(rp.SPI0, 18, 19, 16)
+	bus spi.Bus = spi.NewPL022(rp.SPI0,
+		gpio.NewPin(18, gpio.ActiveHigh).WithFunction(gpio.FunctionSPI).Output(),
+		gpio.NewPin(19, gpio.ActiveHigh).WithFunction(gpio.FunctionSPI).Output(),
+		gpio.NewPin(16, gpio.ActiveHigh).WithFunction(gpio.FunctionSPI).Input(),
+	)
 
 	device = &spi.Conn{
 		Bus:       bus,

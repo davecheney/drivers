@@ -1,13 +1,13 @@
 # New driver model
 
-Status: draft 48, 2026-12-29. This is the design for the `ndm` branch. The USB host code and its design are in `tinygo.org/x/machine`. The other packages will move there too, one at a time. `gpio` is the first one.
+Status: draft 49, 2026-12-30. This is the design for the `ndm` branch. The USB host code and its design are in `tinygo.org/x/machine`. The other packages will move there too, one at a time. `gpio` and `spi` are there now.
 
 | Package | State |
 |---|---|
 | `gpio` | In `tinygo.org/x/machine/gpio`. The pins of the Raspberry Pi firmware are in `tinygo.org/x/machine/videocore` |
 | `i2c` | RP2040 controller and a bus in software |
 | `repl` | `Output`, `SPI`, `I2C` and `Display` commands |
-| `spi` | RP2040, RP2350 and ATmega328P controllers, and `Do` |
+| `spi` | In `tinygo.org/x/machine/spi`. RP2040, RP2350, ATmega328P and AM335x controllers, and `Do` |
 | `pwm` | RP2040 pins |
 | `tone` | Uses `pwm.Output` |
 | `st7735`, `st7789` | Use `spi.Conn` and output pins |
@@ -68,7 +68,8 @@ These apply to the Raspberry Pi and the BeagleBone Black.
 A program constructs a device with a struct literal, or with a helper that returns the value.
 
 - **Construction does not wait or transfer data.** A helper has no error result.
-- **The definition of a pin or of a bus does not write registers.** A file for a board can then define all the pins and the buses of the board. A bus starts on its first transfer.
+- **The definition of a pin does not write registers.** A file for a board can then define all the pins of the board.
+- **The definition of a bus configures the pins that it receives.** The controller starts on the first transfer.
 - **The definition of a device sets up its pins.** A program defines only the devices that it uses. See [Pins in a device](#pins-in-a-device).
 - **An incorrect pin number is an error in the source,** and the helper panics.
 - **A required value is a parameter of a helper.** Go accepts a literal with missing fields, so a literal alone cannot enforce a required value.
@@ -154,7 +155,7 @@ var display = &st7789.Driver{
 - **An optional pin is `nil` or `gpio.NoPin`** if the board does not have it. `NoPin` is connected to nothing, so a driver does not need to check for it.
 - **The CS pins of all the devices are inactive before `main` runs,** if the devices are package variables. The CS pin of a device that the program does not define is not configured. This is the same with `machine.Pin`. A program can call `Output` on such a pin.
 
-**The definition of a device activates its pins, also if the program does not use the device.** So a file for a board defines pins and buses, and the program defines the devices.
+**The definition of a device activates its pins, also if the program does not use the device.** So a file for a board defines pins, and the program defines the buses and the devices.
 
 Programs do this today. I counted the 206 example programs of `x/drivers`:
 
@@ -368,7 +369,11 @@ A program on the MacroPad measured its own pin. The periods from 100 us to 20 ms
 A bus and its controller are one value, because one controller drives one set of wires. Each device has its own `Conn` to the bus.
 
 ```go
-var SPI0 spi.Bus = spi.NewPL022(rp.SPI0, 18, 19, 16) // SCK, SDO, SDI
+var SPI0 spi.Bus = spi.NewPL022(rp.SPI0,
+	gpio.NewPin(18, gpio.ActiveHigh).WithFunction(gpio.FunctionSPI).Output(), // SCK
+	gpio.NewPin(19, gpio.ActiveHigh).WithFunction(gpio.FunctionSPI).Output(), // SDO
+	gpio.NewPin(16, gpio.ActiveHigh).WithFunction(gpio.FunctionSPI).Input(),  // SDI
+)
 
 var Display = &st7735.Driver{
 	Conn: spi.Conn{
@@ -382,7 +387,10 @@ var Display = &st7735.Driver{
 ```
 
 - **`spi.Bus` is an interface.** The controller driver for each chip implements it. A bit-banged bus and a fake for tests can implement it too.
-- **The pins are parameters of a helper,** because they are required. In a literal, a missing SDI would silently be pin 0.
+- **The pins are parameters of a helper,** because they are required. SDO or SDI is `nil` if the board does not have the wire.
+- **The program configures the pins, as for a device.** The bus names only what it needs: SCK and SDO have `Set`, and SDI has `Get`. A bus in software can have the same parameters, and its pins can be on an I2C expander.
+- **`WithFunction` connects a pin to a controller of the chip.** It writes no registers. `Output` or `Input` selects the function last, because the RP2350 connects the pad at that time.
+- **An incorrect pin gives no error.** The bus does not know the number of a pin, so it cannot compare it with the pins of the controller.
 - **`spi.Conn` contains what is specific to one device:** its CS pin and maximum clock speed.
 - **The mode is a property of the device chip.** The device driver passes it to `Do`. A driver has a `Mode` field only if its modules differ, as for `st7789`.
 
@@ -1124,7 +1132,6 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 
 | Package | Contents | Targets |
 |---|---|---|
-| `spi` | `Bus`, `Conn`, `Tx`, and one file for each controller | RP2040, RP2350, ATmega328P |
 | `repl` | `REPL`, `Command`, and one function for each class of device | all |
 | `repl/bank` | `Bank`, and one file for each chip family | RP2040, RP2350, BCM283x, AM335x, ESP32-C3 |
 | `i2c` | `Bus`, `Conn`, the bus in software, and one file for each controller | RP2040, AM335x, ESP32-C3 |

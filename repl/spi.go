@@ -1,6 +1,6 @@
 package repl
 
-import "tinygo.org/x/drivers/spi"
+import "tinygo.org/x/machine/spi"
 
 // SPI returns the spi command, which sends bytes to a device in one transaction
 // and prints the received bytes. The default mode is 0.

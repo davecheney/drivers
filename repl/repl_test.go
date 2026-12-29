@@ -9,7 +9,7 @@ import (
 
 	"tinygo.org/x/drivers"
 	"tinygo.org/x/drivers/i2c"
-	"tinygo.org/x/drivers/spi"
+	"tinygo.org/x/machine/spi"
 )
 
 type fakePort struct {

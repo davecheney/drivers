@@ -5,14 +5,18 @@ package main
 import (
 	"device/rp"
 
-	"tinygo.org/x/drivers/spi"
 	"tinygo.org/x/drivers/ssd1306"
 	"tinygo.org/x/machine/gpio"
+	"tinygo.org/x/machine/spi"
 )
 
 // The display of the Thumby is in the center of the display memory.
 var (
-	bus spi.Bus = spi.NewPL022(rp.SPI0, 18, 19, spi.NoPin)
+	bus spi.Bus = spi.NewPL022(rp.SPI0,
+		gpio.NewPin(18, gpio.ActiveHigh).WithFunction(gpio.FunctionSPI).Output(),
+		gpio.NewPin(19, gpio.ActiveHigh).WithFunction(gpio.FunctionSPI).Output(),
+		nil,
+	)
 
 	display = &ssd1306.Driver{
 		Conn: &ssd1306.SPI{

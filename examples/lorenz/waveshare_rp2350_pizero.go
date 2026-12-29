@@ -7,9 +7,9 @@ import (
 	"time"
 
 	"tinygo.org/x/drivers"
-	"tinygo.org/x/drivers/spi"
 	"tinygo.org/x/drivers/st7789"
 	"tinygo.org/x/machine/gpio"
+	"tinygo.org/x/machine/spi"
 )
 
 const maxTrail = 3000
@@ -18,8 +18,12 @@ const maxTrail = 3000
 // Header pins are from https://files.waveshare.com/wiki/RP2350-PiZero/RP2350-PiZero.pdf
 var display = &st7789.Driver{
 	Conn: spi.Conn{
-		Bus:       spi.NewPL022(rp.SPI1, 10, 11, spi.NoPin), // header pins 23 and 19
-		CS:        gpio.NewPin(7, gpio.ActiveLow).Output(),  // header pin 26
+		Bus: spi.NewPL022(rp.SPI1,
+			gpio.NewPin(10, gpio.ActiveHigh).WithFunction(gpio.FunctionSPI).Output(), // header pin 23
+			gpio.NewPin(11, gpio.ActiveHigh).WithFunction(gpio.FunctionSPI).Output(), // header pin 19
+			nil,
+		),
+		CS:        gpio.NewPin(7, gpio.ActiveLow).Output(), // header pin 26
 		Frequency: 40_000_000,
 	},
 	DC:        gpio.NewPin(12, gpio.ActiveHigh).Output(), // header pin 21

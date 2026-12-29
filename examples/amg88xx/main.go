@@ -7,13 +7,17 @@ import (
 
 	"tinygo.org/x/drivers"
 	"tinygo.org/x/drivers/amg88xx"
-	"tinygo.org/x/drivers/spi"
 	"tinygo.org/x/drivers/st7735"
 	"tinygo.org/x/machine/gpio"
+	"tinygo.org/x/machine/spi"
 )
 
 var (
-	bus spi.Bus = spi.NewPL022(rp.SPI0, 18, 19, spi.NoPin)
+	bus spi.Bus = spi.NewPL022(rp.SPI0,
+		gpio.NewPin(18, gpio.ActiveHigh).WithFunction(gpio.FunctionSPI).Output(),
+		gpio.NewPin(19, gpio.ActiveHigh).WithFunction(gpio.FunctionSPI).Output(),
+		nil,
+	)
 
 	display = &st7735.Driver{
 		Conn: spi.Conn{

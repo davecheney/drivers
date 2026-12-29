@@ -2,7 +2,7 @@ package ssd1306
 
 import (
 	"tinygo.org/x/drivers/i2c"
-	"tinygo.org/x/drivers/spi"
+	"tinygo.org/x/machine/spi"
 )
 
 // Conn is the connection to a display, an I2C or an SPI.

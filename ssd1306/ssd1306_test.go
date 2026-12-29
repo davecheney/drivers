@@ -7,7 +7,7 @@ import (
 
 	"tinygo.org/x/drivers"
 	"tinygo.org/x/drivers/pixel"
-	"tinygo.org/x/drivers/spi"
+	"tinygo.org/x/machine/spi"
 )
 
 var (

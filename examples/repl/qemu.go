@@ -22,8 +22,8 @@ import (
 	"tinygo.org/x/drivers/i2c"
 	"tinygo.org/x/drivers/internal/ascii"
 	"tinygo.org/x/drivers/repl"
-	"tinygo.org/x/drivers/spi"
 	"tinygo.org/x/drivers/st7735"
+	"tinygo.org/x/machine/spi"
 )
 
 // led is LED0 of the board, see hw/misc/mps2-fpgaio.c in QEMU.

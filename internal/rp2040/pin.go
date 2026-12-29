@@ -11,7 +11,6 @@ import (
 
 // Pin functions, RP2040 datasheet 2.19.2.
 const (
-	FunctionSPI  = 1
 	FunctionI2C  = 3
 	FunctionPWM  = 4
 	FunctionSIO  = 5

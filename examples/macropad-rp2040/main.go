@@ -18,11 +18,11 @@ import (
 	"tinygo.org/x/drivers/encoders"
 	"tinygo.org/x/drivers/i2c"
 	"tinygo.org/x/drivers/pwm"
-	"tinygo.org/x/drivers/spi"
 	"tinygo.org/x/drivers/ssd1306"
 	"tinygo.org/x/drivers/tone"
 	"tinygo.org/x/drivers/ws2812"
 	"tinygo.org/x/machine/gpio"
+	"tinygo.org/x/machine/spi"
 	"tinygo.org/x/tinyfont"
 	"tinygo.org/x/tinyfont/proggy"
 )
@@ -36,7 +36,11 @@ var (
 	display = &ssd1306.Driver{
 		Conn: &ssd1306.SPI{
 			Conn: spi.Conn{
-				Bus:       spi.NewPL022(rp.SPI1, 26, 27, spi.NoPin),
+				Bus: spi.NewPL022(rp.SPI1,
+					gpio.NewPin(26, gpio.ActiveHigh).WithFunction(gpio.FunctionSPI).Output(),
+					gpio.NewPin(27, gpio.ActiveHigh).WithFunction(gpio.FunctionSPI).Output(),
+					nil,
+				),
 				CS:        gpio.NewPin(22, gpio.ActiveLow).Output(),
 				Frequency: 8_000_000,
 			},

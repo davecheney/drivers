@@ -53,9 +53,9 @@ import (
 	"time"
 
 	"tinygo.org/x/drivers"
-	"tinygo.org/x/drivers/spi"
 	"tinygo.org/x/drivers/st7789"
 	"tinygo.org/x/machine/gpio"
+	"tinygo.org/x/machine/spi"
 	"tinygo.org/x/tinyfont"
 	"tinygo.org/x/tinyfont/proggy"
 )
@@ -67,7 +67,11 @@ const (
 )
 
 // The HAT has no MISO line.
-var bus spi.Bus = spi.NewPL022(rp.SPI1, 10, 11, spi.NoPin)
+var bus spi.Bus = spi.NewPL022(rp.SPI1,
+	gpio.NewPin(10, gpio.ActiveHigh).WithFunction(gpio.FunctionSPI).Output(),
+	gpio.NewPin(11, gpio.ActiveHigh).WithFunction(gpio.FunctionSPI).Output(),
+	nil,
+)
 
 var display = &st7789.Driver{
 	Conn: spi.Conn{

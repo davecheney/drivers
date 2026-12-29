@@ -9,7 +9,7 @@ import (
 	"tinygo.org/x/drivers"
 	"tinygo.org/x/drivers/internal/paneltest"
 	"tinygo.org/x/drivers/pixel"
-	"tinygo.org/x/drivers/spi"
+	"tinygo.org/x/machine/spi"
 )
 
 var red = color.RGBA{R: 255, A: 255}

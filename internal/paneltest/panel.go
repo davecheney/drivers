@@ -4,7 +4,7 @@ package paneltest
 import (
 	"testing"
 
-	"tinygo.org/x/drivers/spi"
+	"tinygo.org/x/machine/spi"
 )
 
 const (
