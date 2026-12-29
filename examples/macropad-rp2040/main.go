@@ -18,6 +18,7 @@ import (
 	"tinygo.org/x/drivers/encoders"
 	"tinygo.org/x/drivers/gpio"
 	"tinygo.org/x/drivers/i2c"
+	"tinygo.org/x/drivers/pwm"
 	"tinygo.org/x/drivers/spi"
 	"tinygo.org/x/drivers/ssd1306"
 	"tinygo.org/x/drivers/tone"
@@ -49,9 +50,10 @@ var (
 
 	stemma = i2c.NewRP2040(rp.I2C0, 20, 21, 100_000) // SDA, SCL
 
-	button  = gpio.NewPin(0, gpio.ActiveLow).InputPullUp() // of the encoder
-	speaker = gpio.NewPin(14, gpio.ActiveHigh).Output()    // enables the amplifier
-	keys    = newKeys()
+	button    = gpio.NewPin(0, gpio.ActiveLow).InputPullUp() // of the encoder
+	amplifier = gpio.NewPin(14, gpio.ActiveHigh).Output()
+	speaker   = tone.Driver{Output: pwm.NewPin(16, gpio.ActiveHigh).Output()}
+	keys      = newKeys()
 
 	encoder = &encoders.Quadrature{
 		A: gpio.NewPin(17, gpio.ActiveLow).InputPullUp(),
@@ -134,19 +136,14 @@ func main() {
 	}
 }
 
-// playTones enables the speaker and plays B5 and then E6.
+// playTones enables the amplifier and plays B5 and then E6.
 func playTones() {
-	speaker.Set(true)
-	pwm, err := tone.New(machine.PWM0, machine.SPEAKER)
-	check("speaker", err)
-	if err != nil {
-		return
-	}
-	pwm.SetPeriod(1_000_000_000 / 988)
+	amplifier.Set(true)
+	check("speaker", speaker.SetPeriod(1_000_000_000/988))
 	time.Sleep(100 * time.Millisecond)
-	pwm.SetPeriod(1_000_000_000 / 1319)
+	check("speaker", speaker.SetPeriod(1_000_000_000/1319))
 	time.Sleep(200 * time.Millisecond)
-	pwm.Stop()
+	speaker.Stop()
 }
 
 // scanI2C records which addresses respond on the STEMMA QT port.

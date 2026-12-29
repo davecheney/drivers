@@ -1,33 +1,34 @@
+//go:build macropad_rp2040
+
+// This example plays a siren with two tones on the speaker of an Adafruit MacroPad RP2040.
 package main
 
 import (
-	"machine"
 	"time"
 
+	"tinygo.org/x/drivers/gpio"
+	"tinygo.org/x/drivers/pwm"
 	"tinygo.org/x/drivers/tone"
 )
 
 var (
-	// Configuration for the Adafruit Circuit Playground Bluefruit.
-	pwm = machine.PWM0
-	pin = machine.D12
+	amplifier = gpio.NewPin(14, gpio.ActiveHigh).Output()
+	speaker   = tone.Driver{Output: pwm.NewPin(16, gpio.ActiveHigh).Output()}
 )
 
 func main() {
-	speaker, err := tone.New(pwm, pin)
-	if err != nil {
-		println("failed to configure PWM")
-		return
-	}
-
-	// Two tone siren.
+	amplifier.Set(true)
 	for {
 		println("nee")
-		speaker.SetNote(tone.B5)
-		time.Sleep(time.Second / 2)
-
+		play(tone.B5)
 		println("naw")
-		speaker.SetNote(tone.A5)
-		time.Sleep(time.Second / 2)
+		play(tone.A5)
 	}
+}
+
+func play(note tone.Note) {
+	if err := speaker.SetNote(note); err != nil {
+		println("could not play the note:", err.Error())
+	}
+	time.Sleep(time.Second / 2)
 }

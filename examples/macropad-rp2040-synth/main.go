@@ -15,6 +15,7 @@ import (
 	"tinygo.org/x/drivers/encoders"
 	"tinygo.org/x/drivers/gpio"
 	"tinygo.org/x/drivers/i2c"
+	"tinygo.org/x/drivers/pwm"
 	"tinygo.org/x/drivers/spi"
 	"tinygo.org/x/drivers/ssd1306"
 	"tinygo.org/x/drivers/tone"
@@ -56,6 +57,7 @@ var (
 
 	button    = gpio.NewPin(0, gpio.ActiveLow).InputPullUp() // of the encoder
 	amplifier = gpio.NewPin(14, gpio.ActiveHigh).Output()
+	speaker   = tone.Driver{Output: pwm.NewPin(16, gpio.ActiveHigh).Output()}
 	keys      = newKeys()
 
 	knob = &encoders.Quadrature{
@@ -65,7 +67,6 @@ var (
 )
 
 type synth struct {
-	speaker tone.Speaker
 	held    [numKeys]bool
 	glow    [numKeys]uint8
 	active  int
@@ -86,16 +87,11 @@ func main() {
 	leds := ws2812.NewWS2812(machine.NEOPIXEL)
 
 	amplifier.Set(true)
-	speaker, err := tone.New(machine.PWM0, machine.SPEAKER)
-	if err != nil {
-		println("could not configure the speaker:", err.Error())
-		return
-	}
 
 	devices := countI2C()
 	println("I2C devices:", devices)
 
-	s := synth{speaker: speaker, active: noKey, octave: 4}
+	s := synth{active: noKey, octave: 4}
 	knob.SetPosition(s.octave)
 
 	var frame [numKeys]color.RGBA
@@ -171,7 +167,9 @@ func (s *synth) play() {
 		note = tone.C1 + tone.Note((s.octave-1)*12+s.active)
 	}
 	if note != s.playing {
-		s.speaker.SetNote(note)
+		if err := speaker.SetNote(note); err != nil {
+			println("could not play the note:", err.Error())
+		}
 		s.playing = note
 	}
 }

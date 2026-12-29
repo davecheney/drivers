@@ -1,6 +1,6 @@
 # New driver model
 
-Status: draft 44, 2026-12-28. This is the design for the `ndm` branch. The USB host code and its design are in a separate module.
+Status: draft 45, 2026-12-29. This is the design for the `ndm` branch. The USB host code and its design are in a separate module.
 
 | Package | State |
 |---|---|
@@ -8,6 +8,8 @@ Status: draft 44, 2026-12-28. This is the design for the `ndm` branch. The USB h
 | `i2c` | RP2040 controller and a bus in software |
 | `repl` | `Output`, `SPI`, `I2C` and `Display` commands |
 | `spi` | RP2040 and ATmega328P controllers, and `Do` |
+| `pwm` | RP2040 pins |
+| `tone` | Uses `pwm.Output` |
 | `st7735`, `st7789` | Use `spi.Conn` and output pins |
 | `tmp102` | Uses `i2c.Conn` |
 | `ssd1306` | Uses `i2c.Conn` or `spi.Conn` |
@@ -322,6 +324,27 @@ The limits are:
 U-Boot has no interrupts in its GPIO class.
 
 The core that calls `OnChange` runs the handler, as in `machine`.
+
+## PWM
+
+```go
+type Output interface {
+	Set(period, active time.Duration) error
+}
+
+var Speaker = tone.Driver{Output: pwm.NewPin(16, gpio.ActiveHigh).Output()}
+```
+
+`set_config` in the PWM class of U-Boot has the same two values. `machine` gives a program the counter, its channels and its `Top`, and each driver must then calculate the level.
+
+- **A `pwm.Output` is one pin,** with a polarity as in `gpio`. The pin selects the counter, so the program does not name it. As in `gpio`, `NewPin` writes no registers and `Output` configures the pin.
+- **`Output` sets the pin to inactive,** so an amplifier or a motor stays off until the first `Set`.
+- **An active time of zero stops the signal, and the period has no effect.** An active time that is not less than the period makes the signal constantly active.
+- **An impossible period returns an error, and the signal does not change.** At 200 MHz, the maximum is 83 ms.
+- **Two pins can share a counter.** On the RP2040, an even pin and the next pin do, and also the pins with a number that is 16 higher. The last period applies to all of them, without an error.
+- **`Set` does divisions of 64 bits.** This is acceptable for tones, servos and lights, but not for each sample of a sound.
+
+A program on the MacroPad measured its own pin. The periods from 100 us to 20 ms were correct to 0.001 %, for both polarities.
 
 ## SPI
 
@@ -1104,7 +1127,9 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 | `spi` | `Bus`, `Conn`, `Tx`, and one file for each controller | RP2040, ATmega328P |
 | `repl` | `REPL`, `Command`, and one function for each class of device | all |
 | `i2c` | `Bus`, `Conn`, the bus in software, and one file for each controller | RP2040, AM335x, ESP32-C3 |
+| `pwm` | `Output`, and one file for each chip family | RP2040 |
 | `st7735`, `st7789`, `tmp102`, `ssd1306` | The existing drivers, changed to use a `Conn` | all |
+| `tone` | The existing driver, changed to use a `pwm.Output` | all |
 | `dma` | `Buffer`, and one file for each chip family | BCM2835, BCM2836, BCM2837 |
 | `framebuffer` | `Buffer`, `Flush`, and one file for each controller | BCM2835, BCM2836, BCM2837, BCM2711 |
 | `console` | Text on a `Buffer`, with a font from `tinyfont` | all |
@@ -1117,12 +1142,13 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 | `examples/lorenz` | The Lorenz attractor | `examples/lorenz/microview.json`, on the MicroView, and `xiao-esp32c3` with an SSD1306 on I2C |
 | `examples/macropad-rp2040` | Shows the keys, the encoder and an I2C scan on the display | `macropad-rp2040` |
 | `examples/macropad-rp2040-synth` | A small synthesizer | `macropad-rp2040` |
+| `examples/tone` | A siren with two tones | `macropad-rp2040` |
 | `examples/sdio` | Prints the ID of the Wi-Fi chip | the Zero W and the 3B |
 | `examples/cyw43` | A web server that gets its address with DHCP | the Zero W and the 3B |
 | `examples/framebuffer` | Colour bars, and a zoom into the Mandelbrot set | the four boards and the Pi 4B |
 
 - **`gpio` is the first package.** It receives a new chip family or a new feature only when another driver in the fork needs it.
-- **The MacroPad examples also use drivers of the old model,** for the NeoPixels and the speaker. `ndm` has no PIO or PWM.
+- **The MacroPad examples also use drivers of the old model,** for the NeoPixels. `ndm` has no PIO.
 - **`gpio` uses only `device/...`.** `spi` and `i2c` also call `machine.CPUFrequency`. None of them needs a change to TinyGo.
 - **`spi` and `repl` must not import `fmt`.** `encoding/hex` imports it, and added 42 KB to the SPI example. `strconv.ParseUint` adds 6 KB, because its errors quote the text. Use `internal/ascii` to parse and print numbers.
 - **The Raspberry Pi examples need a TinyGo build with the Pi targets.** TinyGo 0.45.0 does not have them.
