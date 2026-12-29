@@ -15,6 +15,8 @@ type SoC struct{}
 // New returns the bank of the chip.
 func New() SoC { return SoC{} }
 
+const pins = rp2040.Pins
+
 // Pins implements Bank.
 func (SoC) Pins() int { return pins }
 

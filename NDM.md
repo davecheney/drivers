@@ -7,7 +7,7 @@ Status: draft 46, 2026-12-29. This is the design for the `ndm` branch. The USB h
 | `gpio` | RP2040 output pins, open-drain pins, and inputs with interrupts. RP2350 output and input pins. ATmega328P output pins. Raspberry Pi banks, with output and input pins |
 | `i2c` | RP2040 controller and a bus in software |
 | `repl` | `Output`, `SPI`, `I2C` and `Display` commands |
-| `spi` | RP2040 and ATmega328P controllers, and `Do` |
+| `spi` | RP2040, RP2350 and ATmega328P controllers, and `Do` |
 | `pwm` | RP2040 pins |
 | `tone` | Uses `pwm.Output` |
 | `st7735`, `st7789` | Use `spi.Conn` and output pins |
@@ -1125,7 +1125,7 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 | Package | Contents | Targets |
 |---|---|---|
 | `gpio` | `Output`, `Bank`, and one file for each chip family | RP2040, RP2350, ATmega328P, BCM283x, AM335x, ESP32-C3 |
-| `spi` | `Bus`, `Conn`, `Tx`, and one file for each controller | RP2040, ATmega328P |
+| `spi` | `Bus`, `Conn`, `Tx`, and one file for each controller | RP2040, RP2350, ATmega328P |
 | `repl` | `REPL`, `Command`, and one function for each class of device | all |
 | `i2c` | `Bus`, `Conn`, the bus in software, and one file for each controller | RP2040, AM335x, ESP32-C3 |
 | `pwm` | `Output`, and one file for each chip family | RP2040 |
