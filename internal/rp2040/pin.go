@@ -1,6 +1,6 @@
-//go:build rp2040
+//go:build rp2040 || rp2350
 
-// Package rp2040 has register access that the drivers for this chip share.
+// Package rp2040 has register access that the drivers for the RP2040 and the RP2350 share.
 package rp2040
 
 import (
@@ -24,6 +24,9 @@ func SetFunction(pin uint8, function uint32) {
 	pad.ReplaceBits(rp.PADS_BANK0_GPIO0_IE, rp.PADS_BANK0_GPIO0_IE|rp.PADS_BANK0_GPIO0_OD, 0)
 	ctrl := (*volatile.Register32)(unsafe.Add(unsafe.Pointer(rp.IO_BANK0), uintptr(pin)*8+4))
 	ctrl.Set(function)
+	if isolated != 0 {
+		pad.ClearBits(isolated) // after the function, so that the pin has no glitch
+	}
 }
 
 // Function returns the function of a pin.

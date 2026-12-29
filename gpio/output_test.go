@@ -24,6 +24,16 @@ func TestOutputOneStore(t *testing.T) {
 			[]string{"store volatile i32 131072, ptr inttoptr (i32 -805306344 to ptr)"}, // GPIO_OUT_CLR
 		},
 		{
+			"pico2",
+			[]string{"store volatile i32 8192, ptr inttoptr (i32 -805306344 to ptr)"},   // GPIO_OUT_SET
+			[]string{"store volatile i32 131072, ptr inttoptr (i32 -805306336 to ptr)"}, // GPIO_OUT_CLR
+		},
+		{
+			"waveshare-rp2350-pizero",
+			[]string{"store volatile i32 2048, ptr inttoptr (i32 -805306340 to ptr)"},  // GPIO_HI_OUT_SET
+			[]string{"store volatile i32 32768, ptr inttoptr (i32 -805306332 to ptr)"}, // GPIO_HI_OUT_CLR
+		},
+		{
 			"raspberrypi-3b",
 			[]string{"store volatile i32 8192, ptr inttoptr (i32 1059061788 to ptr)"},   // GPSET0
 			[]string{"store volatile i32 131072, ptr inttoptr (i32 1059061800 to ptr)"}, // GPCLR0
@@ -60,6 +70,8 @@ func TestPinWritesNoRegisters(t *testing.T) {
 	needTinyGo(t)
 	for _, test := range []struct{ target, format string }{
 		{"pico", ".hex"},
+		{"pico2", ".hex"},
+		{"waveshare-rp2350-pizero", ".hex"},
 		{"raspberrypi-3b", ".bin"},
 		{"beaglebone-black", ".bin"},
 		{"xiao-esp32c3", ".bin"},

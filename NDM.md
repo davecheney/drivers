@@ -1,10 +1,10 @@
 # New driver model
 
-Status: draft 45, 2026-12-29. This is the design for the `ndm` branch. The USB host code and its design are in a separate module.
+Status: draft 46, 2026-12-29. This is the design for the `ndm` branch. The USB host code and its design are in a separate module.
 
 | Package | State |
 |---|---|
-| `gpio` | RP2040 output pins, open-drain pins, and inputs with interrupts. ATmega328P output pins. Raspberry Pi banks, with output and input pins |
+| `gpio` | RP2040 output pins, open-drain pins, and inputs with interrupts. RP2350 output and input pins. ATmega328P output pins. Raspberry Pi banks, with output and input pins |
 | `i2c` | RP2040 controller and a bus in software |
 | `repl` | `Output`, `SPI`, `I2C` and `Display` commands |
 | `spi` | RP2040 and ATmega328P controllers, and `Do` |
@@ -255,6 +255,7 @@ I compiled a driver with one pin, and a method that only calls `Set(true)`. The 
 
 - **`State` reads the function and the level of a pin,** and does not change the pin. The REPL uses it to show all the pins.
 - **The AM335x has four banks of 32 pins.** `New(1)` returns bank 1, and its pin 21 is GPIO1_21 in the documents of the chip. For `NewPin`, the number is 32 for each bank plus the pin, so GPIO1_21 is 53.
+- **The RP2350A has one bank of 30 pins, and the RP2350B has 48.** `NewPin` panics for a pin that the chip does not have.
 - **The ESP32-C3 has one bank of 22 pins.** `State` shows the pins of the flash and the USB port as pins of another device.
 - **The Raspberry Pi 3B has two banks.** `NewFirmware` returns the second one. `NewFirmwarePin` returns one of its pins. Its 8 lines are on a chip that only the firmware can use, so each operation is a mailbox message. The two LEDs are on lines 2 and 7.
 - **The ATmega328P does not have a bank yet.**
@@ -271,7 +272,7 @@ low := wire.Get() // true if this pin or a device pulls it low
 
 The I2C bus in software needs pins that it can pull low, release and read. `OpenDrain` releases the pin and enables its pull-up. It does not use the polarity, because only a low level is active on such a wire.
 
-On the RP2040, `InputPullUp` returns an input pin for a switch to ground. The ATmega328P has no inputs. There are no other pulls.
+On the RP2040 and the RP2350, `InputPullUp` returns an input pin for a switch to ground. The ATmega328P has no inputs. There are no other pulls.
 
 ### Pin interrupts
 
@@ -1123,7 +1124,7 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 
 | Package | Contents | Targets |
 |---|---|---|
-| `gpio` | `Output`, `Bank`, and one file for each chip family | RP2040, ATmega328P, BCM283x, AM335x, ESP32-C3 |
+| `gpio` | `Output`, `Bank`, and one file for each chip family | RP2040, RP2350, ATmega328P, BCM283x, AM335x, ESP32-C3 |
 | `spi` | `Bus`, `Conn`, `Tx`, and one file for each controller | RP2040, ATmega328P |
 | `repl` | `REPL`, `Command`, and one function for each class of device | all |
 | `i2c` | `Bus`, `Conn`, the bus in software, and one file for each controller | RP2040, AM335x, ESP32-C3 |
