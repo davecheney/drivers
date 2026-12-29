@@ -7,9 +7,9 @@ import (
 	"machine"
 	"time"
 
-	"tinygo.org/x/drivers/gpio"
 	"tinygo.org/x/drivers/internal/ascii"
 	"tinygo.org/x/drivers/internal/rp2040"
+	"tinygo.org/x/machine/gpio"
 )
 
 // RP2040 is one of the I2C controllers of the RP2040, RP2040 datasheet 4.3.

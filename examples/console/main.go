@@ -10,9 +10,9 @@ import (
 
 	"tinygo.org/x/drivers/console"
 	"tinygo.org/x/drivers/framebuffer"
-	"tinygo.org/x/drivers/gpio"
 	"tinygo.org/x/drivers/i2c"
 	"tinygo.org/x/drivers/repl"
+	"tinygo.org/x/drivers/repl/bank"
 	"tinygo.org/x/drivers/tda19988"
 	"tinygo.org/x/tinyfont/freemono"
 )
@@ -46,7 +46,7 @@ func main() {
 	console := &repl.REPL{
 		Port: port,
 		Commands: []repl.Command{
-			repl.GPIO(gpio.New(0), gpio.New(1), gpio.New(2), gpio.New(3)),
+			repl.GPIO(bank.New(0), bank.New(1), bank.New(2), bank.New(3)),
 			repl.I2C(i2c0),
 		},
 	}

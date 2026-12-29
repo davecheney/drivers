@@ -1,10 +1,10 @@
 # New driver model
 
-Status: draft 47, 2026-12-29. This is the design for the `ndm` branch. The USB host code and its design are in a separate module.
+Status: draft 48, 2026-12-29. This is the design for the `ndm` branch. The USB host code and its design are in `tinygo.org/x/machine`. The other packages will move there too, one at a time. `gpio` is the first one.
 
 | Package | State |
 |---|---|
-| `gpio` | RP2040 output pins, open-drain pins, and inputs with interrupts. RP2350 output and input pins. ATmega328P output pins. Raspberry Pi banks, with output and input pins |
+| `gpio` | In `tinygo.org/x/machine/gpio`. The pins of the Raspberry Pi firmware are in `tinygo.org/x/machine/videocore` |
 | `i2c` | RP2040 controller and a bus in software |
 | `repl` | `Output`, `SPI`, `I2C` and `Display` commands |
 | `spi` | RP2040, RP2350 and ATmega328P controllers, and `Do` |
@@ -151,7 +151,7 @@ var display = &st7789.Driver{
 ```
 
 - **The driver does not configure a pin.** So it does not need to know the type of the pin, or if the board has an external pull-up.
-- **An optional pin is `nil`** if the board does not have it.
+- **An optional pin is `nil` or `gpio.NoPin`** if the board does not have it. `NoPin` is connected to nothing, so a driver does not need to check for it.
 - **The CS pins of all the devices are inactive before `main` runs,** if the devices are package variables. The CS pin of a device that the program does not define is not configured. This is the same with `machine.Pin`. A program can call `Output` on such a pin.
 
 **The definition of a device activates its pins, also if the program does not use the device.** So a file for a board defines pins and buses, and the program defines the devices.
@@ -184,17 +184,17 @@ func Display() *st7789.Driver {
 
 ### Types of pins
 
-A pin can be part of the chip, of the firmware of a Raspberry Pi, or of an I2C expander. Each one has its own types.
+A `gpio.Pin` is a pin of the chip. A pin of the firmware of a Raspberry Pi, or of an I2C expander, has its own types in the package of that device.
 
 ```go
-func (p BCM283xPin) Output() BCM283xOutputPin
-func (p FirmwarePin) Output() FirmwareOutputPin
+func (p gpio.Pin) Output() gpio.OutputPin
+func (p videocore.Pin) Output() videocore.OutputPin
 ```
 
-- **The types of a chip have its name.** For example, `NewPin` returns `RP2040Pin` on the Pico and `ATmega328PPin` on the ATmega328P. Only one file with `NewPin` is in a program, so the name of the function is the same on all chips.
+- **The pin is opaque.** It is a struct with one integer, which contains the number, the bank, the polarity and a bit for a valid pin.
 - **`NewPin`, `Output` and `Input` return concrete types.** The code that uses a value defines the interface that it needs. For `DC`, this is an interface with only `Set`.
 - **That interface is an alias,** `type output = interface{ Set(active bool) }`. Each package then uses the same type. With a type for each package, `examples/st7735` is 112 bytes larger.
-- **`gpio.Output` and `gpio.Input` remain for `Bank`,** because the REPL selects a pin at run time.
+- **`bank.Output` and `bank.Input` are for the REPL,** because it selects a pin at run time.
 - **A pin of the chip contains no pointer,** so it is not a root of the garbage collector. Only a pin of an expander contains a pointer to its device.
 - **The value that operates a pin must not be larger than a pointer.** If it is larger, its conversion to an interface at run time allocates memory.
 
@@ -243,7 +243,7 @@ I compiled a driver with one pin, and a method that only calls `Set(true)`. The 
 - **Two devices that share a driver decode their pins at run time.** The same occurs with `machine.Pin`, because one method operates two pins.
 - **The program for the `pico` is byte-identical** with `NewOutput` and with `NewPin(...).Output()`.
 
-`TestOutputOneStore` checks the first rule for a pin in a variable and for a pin in a device. `TestPinWritesNoRegisters` checks the second rule. It compares a program that defines two pins with a program that does not. Both tests operate on all the chips that have a `NewPin`.
+`TestOutputOneStore` checks the first rule for a pin in a variable and for a pin in a device. `TestPinWritesNoRegisters` checks the second rule. It compares a program that defines two pins with a program that does not. Both tests are in `tinygo.org/x/machine/gpio`.
 
 ### Not solved
 
@@ -251,13 +251,13 @@ I compiled a driver with one pin, and a method that only calls `Set(true)`. The 
 
 ### Banks
 
-`gpio.Bank` remains for the REPL, which selects pins at run time. `Output` and `Input` of a bank use the same setup as the methods of a pin.
+`bank.Bank` in `repl/bank` is for the REPL, which selects pins at run time. `Output` and `Input` of a bank use the same setup as the methods of a pin.
 
 - **`State` reads the function and the level of a pin,** and does not change the pin. The REPL uses it to show all the pins.
 - **The AM335x has four banks of 32 pins.** `New(1)` returns bank 1, and its pin 21 is GPIO1_21 in the documents of the chip. For `NewPin`, the number is 32 for each bank plus the pin, so GPIO1_21 is 53.
 - **The RP2350A has one bank of 30 pins, and the RP2350B has 48.** `NewPin` panics for a pin that the chip does not have.
 - **The ESP32-C3 has one bank of 22 pins.** `State` shows the pins of the flash and the USB port as pins of another device.
-- **The Raspberry Pi 3B has two banks.** `NewFirmware` returns the second one. `NewFirmwarePin` returns one of its pins. Its 8 lines are on a chip that only the firmware can use, so each operation is a mailbox message. The two LEDs are on lines 2 and 7.
+- **The Raspberry Pi 3B has two banks.** `NewFirmware` returns the second one. `videocore.NewPin` returns one of its pins. Its 8 lines are on a chip that only the firmware can use, so each operation is a mailbox message. The two LEDs are on lines 2 and 7.
 - **The ATmega328P does not have a bank yet.**
 
 A logic analyser showed the correct pulses from the REPL, with the last pin as active low: GPIO17, 27, 22 and 23 of a Raspberry Pi 3B, and GP2 to GP5 of a Pico.
@@ -677,7 +677,7 @@ These functions use only `Send` and `SetBus`, so they are the same for all contr
 ```go
 var wifi = &cyw43.Driver{
 	Controller: sdhcd.NewSDHCI(),
-	Power:      gpio.NewFirmwarePin(1, gpio.ActiveHigh).Output(),
+	Power:      videocore.NewPin(1, gpio.ActiveHigh).Output(),
 	Firmware:   firmware,
 	Settings:   settings,
 	Channels:   channels,
@@ -1086,7 +1086,7 @@ var Console = &repl.REPL{
 - **A register number with 4 digits has 2 bytes.** `i2c 0 read 50 0000 16` reads an EEPROM that needs 2 bytes.
 - **A command is for devices that the program declares.** `repl.Output` operates only the pins in its list.
 - **`repl.GPIO` operates all the pins of a bank.** The index selects the bank, and the next number is the pin. There is no protection: `gpio 0 14 output` stops the serial console of a Raspberry Pi.
-- **A command uses the same interface as a program.** `repl.Output` accepts any `gpio.Output`. A new chip needs no new command.
+- **A command uses the same interface as a program.** `repl.Output` accepts any `bank.Output`. A new chip needs no new command.
 - **A new class of device adds one function that returns a `Command`.** A program that does not use it does not contain it.
 - **`Poll` processes the bytes that are available, and does not wait.** The program calls it from its main loop. This also works on BCM2835, which has no goroutines.
 - **`Port` is a small interface,** with `Buffered`, `ReadByte` and `Write`. `machine.Serial` implements it, and so can a fake for tests.
@@ -1124,9 +1124,9 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 
 | Package | Contents | Targets |
 |---|---|---|
-| `gpio` | `Output`, `Bank`, and one file for each chip family | RP2040, RP2350, ATmega328P, BCM283x, AM335x, ESP32-C3 |
 | `spi` | `Bus`, `Conn`, `Tx`, and one file for each controller | RP2040, RP2350, ATmega328P |
 | `repl` | `REPL`, `Command`, and one function for each class of device | all |
+| `repl/bank` | `Bank`, and one file for each chip family | RP2040, RP2350, BCM283x, AM335x, ESP32-C3 |
 | `i2c` | `Bus`, `Conn`, the bus in software, and one file for each controller | RP2040, AM335x, ESP32-C3 |
 | `pwm` | `Output`, and one file for each chip family | RP2040 |
 | `st7735`, `st7789`, `tmp102`, `ssd1306` | The existing drivers, changed to use a `Conn` | all |
@@ -1148,9 +1148,9 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 | `examples/cyw43` | A web server that gets its address with DHCP | the Zero W and the 3B |
 | `examples/framebuffer` | Colour bars, and a zoom into the Mandelbrot set | the four boards and the Pi 4B |
 
-- **`gpio` is the first package.** It receives a new chip family or a new feature only when another driver in the fork needs it.
+- **`go.mod` replaces `tinygo.org/x/machine` with `github.com/tinygo-org/machine`,** because the repository is private. Set `GOPRIVATE=github.com/tinygo-org/machine` to download it.
 - **The MacroPad examples also use drivers of the old model,** for the NeoPixels. `ndm` has no PIO.
-- **`gpio` uses only `device/...`.** `spi` and `i2c` also call `machine.CPUFrequency`. None of them needs a change to TinyGo.
+- **`spi` and `i2c` call `machine.CPUFrequency`.** They need no change to TinyGo.
 - **`spi` and `repl` must not import `fmt`.** `encoding/hex` imports it, and added 42 KB to the SPI example. `strconv.ParseUint` adds 6 KB, because its errors quote the text. Use `internal/ascii` to parse and print numbers.
 - **The Raspberry Pi examples need a TinyGo build with the Pi targets.** TinyGo 0.45.0 does not have them.
 

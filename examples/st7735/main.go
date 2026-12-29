@@ -12,10 +12,10 @@ import (
 	"machine"
 	"time"
 
-	"tinygo.org/x/drivers/gpio"
 	"tinygo.org/x/drivers/repl"
 	"tinygo.org/x/drivers/spi"
 	"tinygo.org/x/drivers/st7735"
+	"tinygo.org/x/machine/gpio"
 )
 
 var (

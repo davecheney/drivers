@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"tinygo.org/x/drivers/encoders"
-	"tinygo.org/x/drivers/gpio"
+	"tinygo.org/x/machine/gpio"
 )
 
 var knob = &encoders.Quadrature{

@@ -7,9 +7,9 @@ import (
 	"time"
 	"unsafe"
 
-	"tinygo.org/x/drivers/gpio"
 	"tinygo.org/x/drivers/internal/am335x"
 	"tinygo.org/x/drivers/internal/ascii"
+	"tinygo.org/x/machine/gpio"
 )
 
 // AM335x is one of the three I2C controllers of the AM335x.

@@ -16,13 +16,13 @@ import (
 	"time"
 
 	"tinygo.org/x/drivers/encoders"
-	"tinygo.org/x/drivers/gpio"
 	"tinygo.org/x/drivers/i2c"
 	"tinygo.org/x/drivers/pwm"
 	"tinygo.org/x/drivers/spi"
 	"tinygo.org/x/drivers/ssd1306"
 	"tinygo.org/x/drivers/tone"
 	"tinygo.org/x/drivers/ws2812"
+	"tinygo.org/x/machine/gpio"
 	"tinygo.org/x/tinyfont"
 	"tinygo.org/x/tinyfont/proggy"
 )
@@ -65,7 +65,7 @@ var (
 )
 
 // newKeys returns the keys, from left to right and from top to bottom. They are on GP1 to GP12.
-func newKeys() (keys [machine.NeopixelCount]gpio.RP2040InputPin) {
+func newKeys() (keys [machine.NeopixelCount]gpio.InputPin) {
 	for i := range keys {
 		keys[i] = gpio.NewPin(uint8(i+1), gpio.ActiveLow).InputPullUp()
 	}

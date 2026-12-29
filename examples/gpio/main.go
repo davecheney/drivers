@@ -3,7 +3,7 @@ package main
 import (
 	"time"
 
-	"tinygo.org/x/drivers/gpio"
+	"tinygo.org/x/machine/gpio"
 )
 
 var led = gpio.NewPin(25, gpio.ActiveHigh).Output()

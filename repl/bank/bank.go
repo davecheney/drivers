@@ -1,27 +1,13 @@
-// Package gpio operates the pins of a chip.
-//
-// NewPin describes a pin and writes no registers. A method such as Output
-// configures the pin, and returns a new value that operates it:
-//
-//	led := gpio.NewPin(25, gpio.ActiveHigh).Output()
-//	led.Set(true)
-//
-// Another call of such a method configures the pin again. The program must then use the new value.
-package gpio
+// Package bank shows and changes the pins of a chip that a person selects at run time.
+package bank
+
+import "tinygo.org/x/machine/gpio"
 
 // Output is an output pin of a Bank.
 type Output interface {
 	// Set makes the signal active or inactive.
 	Set(active bool)
 }
-
-// Polarity is the level at which a signal is active.
-type Polarity bool
-
-const (
-	ActiveHigh Polarity = false
-	ActiveLow  Polarity = true
-)
 
 // Input is an input pin of a Bank.
 type Input interface {
@@ -36,10 +22,10 @@ type Bank interface {
 	Pins() int
 
 	// Output makes a pin an output and sets it to inactive.
-	Output(pin uint8, p Polarity) Output
+	Output(pin uint8, p gpio.Polarity) Output
 
 	// Input makes a pin an input without a pull.
-	Input(pin uint8, p Polarity) Input
+	Input(pin uint8, p gpio.Polarity) Input
 
 	// State returns the present state of a pin and does not change it.
 	State(pin uint8) (State, error)

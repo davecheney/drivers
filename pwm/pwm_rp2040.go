@@ -9,9 +9,9 @@ import (
 	"time"
 	"unsafe"
 
-	"tinygo.org/x/drivers/gpio"
 	"tinygo.org/x/drivers/internal/ascii"
 	"tinygo.org/x/drivers/internal/rp2040"
+	"tinygo.org/x/machine/gpio"
 )
 
 // RP2040Pin is a pin that is not configured. Bits 0-4 are the pin number, and bit 7 is set for active low.

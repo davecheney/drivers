@@ -6,9 +6,9 @@ import (
 	"machine"
 
 	"tinygo.org/x/drivers"
-	"tinygo.org/x/drivers/gpio"
 	"tinygo.org/x/drivers/spi"
 	"tinygo.org/x/drivers/ssd1306"
+	"tinygo.org/x/machine/gpio"
 )
 
 // The pins are from MicroView.h in https://github.com/geekammo/MicroView-Arduino-Library

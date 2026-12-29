@@ -1,6 +1,6 @@
 module tinygo.org/x/drivers
 
-go 1.24
+go 1.26.0
 
 require (
 	github.com/eclipse/paho.mqtt.golang v1.2.0
@@ -12,6 +12,7 @@ require (
 	github.com/tinygo-org/pio v0.3.0
 	golang.org/x/exp v0.0.0-20241204233417-43b7b7cde48d
 	golang.org/x/net v0.33.0
+	tinygo.org/x/machine v0.0.0
 	tinygo.org/x/tinyfont v0.3.0
 	tinygo.org/x/tinyterm v0.1.0
 )
@@ -21,3 +22,5 @@ require (
 	github.com/kr/pretty v0.2.1 // indirect
 	github.com/kr/text v0.1.0 // indirect
 )
+
+replace tinygo.org/x/machine => github.com/tinygo-org/machine v0.0.0-20261229104959-082dbe4bde19

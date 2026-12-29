@@ -6,15 +6,15 @@ import (
 	"machine"
 	"time"
 
-	"tinygo.org/x/drivers/gpio"
 	"tinygo.org/x/drivers/repl"
+	"tinygo.org/x/drivers/repl/bank"
 )
 
 var (
 	console = &repl.REPL{
 		Port: machine.Serial,
 		Commands: []repl.Command{
-			repl.GPIO(gpio.New()),
+			repl.GPIO(bank.New()),
 		},
 	}
 )

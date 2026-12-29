@@ -1,12 +1,12 @@
 package repl
 
-import "tinygo.org/x/drivers/gpio"
+import "tinygo.org/x/drivers/repl/bank"
 
 // Output returns the gpio command, which sets a pin to active or inactive.
-func Output(pins ...gpio.Output) Command {
+func Output(pins ...bank.Output) Command {
 	return indexed("gpio", "on|off", pins,
-		func(pin gpio.Output) string { return describe(pin) },
-		func(out Port, pin gpio.Output, args []string) error {
+		func(pin bank.Output) string { return describe(pin) },
+		func(out Port, pin bank.Output, args []string) error {
 			if len(args) != 1 || args[0] != "on" && args[0] != "off" {
 				return ErrUsage
 			}

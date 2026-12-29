@@ -53,9 +53,9 @@ import (
 	"time"
 
 	"tinygo.org/x/drivers"
-	"tinygo.org/x/drivers/gpio"
 	"tinygo.org/x/drivers/spi"
 	"tinygo.org/x/drivers/st7789"
+	"tinygo.org/x/machine/gpio"
 	"tinygo.org/x/tinyfont"
 	"tinygo.org/x/tinyfont/proggy"
 )

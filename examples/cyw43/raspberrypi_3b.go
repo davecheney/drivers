@@ -2,6 +2,9 @@
 
 package main
 
-import "tinygo.org/x/drivers/gpio"
+import (
+	"tinygo.org/x/machine/gpio"
+	"tinygo.org/x/machine/videocore"
+)
 
-var power = gpio.NewFirmwarePin(1, gpio.ActiveHigh).Output() // WL_ON
+var power = videocore.NewPin(1, gpio.ActiveHigh).Output() // WL_ON

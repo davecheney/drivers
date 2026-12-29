@@ -6,10 +6,11 @@ import (
 	"machine"
 	"time"
 
-	"tinygo.org/x/drivers/gpio"
 	"tinygo.org/x/drivers/i2c"
 	"tinygo.org/x/drivers/repl"
+	"tinygo.org/x/drivers/repl/bank"
 	"tinygo.org/x/drivers/spi"
+	"tinygo.org/x/machine/gpio"
 )
 
 var (
@@ -23,7 +24,7 @@ var (
 	console = &repl.REPL{
 		Port: machine.Serial,
 		Commands: []repl.Command{
-			repl.GPIO(gpio.New(0), gpio.New(1), gpio.New(2), gpio.New(3)),
+			repl.GPIO(bank.New(0), bank.New(1), bank.New(2), bank.New(3)),
 			repl.SPI(device),
 			repl.I2C(i2c.NewAM335x(0, 400_000), i2c.NewAM335x(1, 100_000), i2c.NewAM335x(2, 100_000)),
 		},

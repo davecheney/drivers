@@ -6,9 +6,9 @@ package main
 import (
 	"time"
 
-	"tinygo.org/x/drivers/gpio"
 	"tinygo.org/x/drivers/pwm"
 	"tinygo.org/x/drivers/tone"
+	"tinygo.org/x/machine/gpio"
 )
 
 var (
