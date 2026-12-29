@@ -12,7 +12,8 @@
 //
 // The display tags are ssd1306, ssd1306_128x32 and ssd1306_64x48 (I2C0),
 // ili9341 (SPI0, DC D9, CS D10, RST D8), ili9325 (ITDB02 Arduino shield),
-// and the Waveshare PiZero LCD HATs st7789 (1.3inch) and st7735 (1.44inch).
+// the Waveshare PiZero LCD HATs st7789 (1.3inch) and st7735 (1.44inch), and
+// display_hat_mini (Pimoroni Display HAT Mini on the Waveshare RP2350-PiZero).
 //
 // The SparkFun MicroView builds with -gc=none:
 //
