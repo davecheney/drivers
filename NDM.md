@@ -1,6 +1,6 @@
 # New driver model
 
-Status: draft 46, 2026-12-29. This is the design for the `ndm` branch. The USB host code and its design are in a separate module.
+Status: draft 47, 2026-12-29. This is the design for the `ndm` branch. The USB host code and its design are in a separate module.
 
 | Package | State |
 |---|---|
@@ -1140,7 +1140,7 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 | `encoders` | `Quadrature`, a rotary encoder | all, with input pins that have `OnChange` |
 | `examples/console` | A REPL on a monitor | `beaglebone-black` |
 | `examples/gpio` | Blink | `pico` |
-| `examples/lorenz` | The Lorenz attractor | `examples/lorenz/microview.json`, on the MicroView, and `xiao-esp32c3` with an SSD1306 on I2C |
+| `examples/lorenz` | The Lorenz attractor | `examples/lorenz/microview.json`, on the MicroView, `xiao-esp32c3` with an SSD1306 on I2C, and `waveshare-rp2350-pizero` with a Display HAT Mini |
 | `examples/macropad-rp2040` | Shows the keys, the encoder and an I2C scan on the display | `macropad-rp2040` |
 | `examples/macropad-rp2040-synth` | A small synthesizer | `macropad-rp2040` |
 | `examples/tone` | A siren with two tones | `macropad-rp2040` |
@@ -1231,6 +1231,7 @@ To load the program on the serial line in place of the SD card, build with `-no-
 |---|---|---|---|---|
 | 2026-12-27 | 3B | `framebuffer/mandelbrot`, one core and four cores | `64cf15b` | Pass, 656x512. No noise with `Flush`. Without it, the screen shows vertical lines of old pixels. The memory has a cache, and is as fast as other RAM |
 | 2026-12-27 | 3B | Red and blue areas, `uint32` and `uint16` | with the correct pixel order | Pass. Before, `uint32` exchanged red and blue |
+| 2026-12-29 | Waveshare RP2350-PiZero | `lorenz`, on a Pimoroni Display HAT Mini | with the RP2350 SPI driver | Pass. The picture is the same as with `machine.SPI` and the `x/drivers` driver. 20000 steps take 1300 ms, against 1334 ms, at `-opt=z`. Flash is 14904 bytes, against 14244 |
 
 ### Pico examples
 

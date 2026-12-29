@@ -98,6 +98,7 @@ tinygo build -size short -o ./build/test.hex -target=pico ./examples/spi/main.go
 tinygo build -size short -o ./build/test.hex -target=pico ./examples/ssd1306/
 tinygo build -size short -o ./build/test.hex -target=thumby ./examples/ssd1306/
 tinygo build -o ./build/test.o -target=microview -gc=none ./examples/lorenz
+tinygo build -size short -o ./build/test.uf2 -target=waveshare-rp2350-pizero ./examples/lorenz
 tinygo build -size short -o ./build/test.elf -target=raspberrypi-zero-w ./examples/sdio/
 tinygo build -size short -o ./build/test.elf -target=raspberrypi-3b ./examples/sdio/
 tinygo build -size short -o ./build/test.hex -target=microbit ./examples/ssd1331/main.go
