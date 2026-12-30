@@ -51,6 +51,14 @@ The GPIO, SPI and I2C parts use the RP2040.
 
 A new helper then operates with all drivers, and no driver changes.
 
+**The consumer defines the interface.** Code that uses a value names only the methods that it calls, usually in an inline interface. It does not import a package to get an interface.
+
+- `st7789` needs a pin with `Set`. The pin can be on the chip or on an I2C expander.
+- `examples/lorenz` needs a display with `Size`, `SetPixel` and `Display`. It does not import `drivers.Displayer`.
+- A constructor returns a concrete type, so each consumer can select the methods that it needs.
+
+An interface of a class, for example `spi.Bus`, is for the drivers of that class. It is the list of methods that each driver must write.
+
 ## Constraints
 
 These apply to the Raspberry Pi and the BeagleBone Black.
