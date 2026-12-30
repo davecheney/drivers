@@ -1,11 +1,11 @@
 # New driver model
 
-Status: draft 50, 2026-12-30. This is the design for the `ndm` branch. The USB host code and its design are in `tinygo.org/x/machine`. The other packages will move there too, one at a time. `gpio`, `spi` and `i2c` are there now.
+Status: draft 51, 2026-12-30. This is the design for the `ndm` branch. The USB host code and its design are in `tinygo.org/x/machine`. The other packages will move there too, one at a time. `gpio`, `spi` and `i2c` are there now.
 
 | Package | State |
 |---|---|
 | `gpio` | In `tinygo.org/x/machine/gpio`. The pins of the Raspberry Pi firmware are in `tinygo.org/x/machine/videocore` |
-| `i2c` | In `tinygo.org/x/machine/i2c`. RP2040, RP2350 and AM335x controllers, and a bus in software. The ESP32-C3 controller is still in `ndm` |
+| `i2c` | In `tinygo.org/x/machine/i2c`. RP2040, RP2350, AM335x and ESP32-C3 controllers, and a bus in software |
 | `repl` | `Output`, `SPI`, `I2C` and `Display` commands |
 | `spi` | In `tinygo.org/x/machine/spi`. RP2040, RP2350, ATmega328P and AM335x controllers, and `Do` |
 | `pwm` | RP2040 pins |
@@ -508,7 +508,7 @@ There are four buses:
 |---|---|
 | `NewDesignWare` | Open-drain pins with `FunctionI2C`. The RP2040 and the RP2350 have this controller |
 | `NewAM335x` | The fixed pins of bus 0, 1 or 2 |
-| `NewESP32C3` | Any two pins, except those of the flash and the USB port |
+| `NewESP32C3` | Open-drain pins with `FunctionI2CSDA` and `FunctionI2CSCL`. Any two pins, except those of the flash and the USB port |
 | `NewBitBang` | Any two pins that can pull a wire low, release it and read it |
 
 The DesignWare controller and the controller of the AM335x cannot send an address without data. For such a transfer, these drivers use the bus in software on the same wires.
@@ -523,7 +523,7 @@ On a Waveshare RP2350-PiZero, the present driver finds two devices at the same a
 
 On a BeagleBone Black, `NewAM335x(0, 400_000)` finds the same devices as U-Boot, and reads the same data from the EEPROM.
 
-On a XIAO ESP32-C3, `NewESP32C3(6, 7, 100_000)` finds an SSD1306 display at address 3c. A test with 3000 transfers of random lengths up to 100 bytes had no errors, at 100 kHz and at 400 kHz. The test also wrote to an address without a device. **The FIFO protection bit, `FIFO_PRT_EN`, must stay on.** Without it, the controller reads more bytes than it sends, and the next transfer sends an incorrect address.
+On a XIAO ESP32-C3, `NewESP32C3` with D4 and D5 finds an SSD1306 display at address 3c. A test with 3000 transfers of random lengths up to 100 bytes had no errors, at 100 kHz and at 400 kHz. The test also wrote to an address without a device. **The FIFO protection bit, `FIFO_PRT_EN`, must stay on.** Without it, the controller reads more bytes than it sends, and the next transfer sends an incorrect address.
 
 `tmp102.Driver` has no `Start`, because the sensor measures from power-on. The example uses 13368 bytes of flash at `-opt=z`, against 10876 with the upstream driver and `machine.I2C`. Most of the difference is the timeout, the error texts and type data.
 
@@ -1143,7 +1143,6 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 |---|---|---|
 | `repl` | `REPL`, `Command`, and one function for each class of device | all |
 | `repl/bank` | `Bank`, and one file for each chip family | RP2040, RP2350, BCM283x, AM335x, ESP32-C3 |
-| `i2c` | The ESP32-C3 controller, until it moves to `tinygo.org/x/machine/i2c` | ESP32-C3 |
 | `pwm` | `Output`, and one file for each chip family | RP2040 |
 | `st7735`, `st7789`, `tmp102`, `ssd1306` | The existing drivers, changed to use a `Conn` | all |
 | `tone` | The existing driver, changed to use a `pwm.Output` | all |
