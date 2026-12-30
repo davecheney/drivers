@@ -1,4 +1,4 @@
-//go:build !xiao_esp32c3 && !waveshare_rp2350_pizero
+//go:build !xiao_esp32c3
 
 package main
 

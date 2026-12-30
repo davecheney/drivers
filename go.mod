@@ -23,4 +23,4 @@ require (
 	github.com/kr/text v0.1.0 // indirect
 )
 
-replace tinygo.org/x/machine => github.com/tinygo-org/machine v0.0.0-20261230012406-595f4dd0a52d
+replace tinygo.org/x/machine => github.com/tinygo-org/machine v0.0.0-20261230022226-b02508784133

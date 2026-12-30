@@ -8,10 +8,6 @@
 // It also runs on the XIAO ESP32-C3 with an SSD1306 display on I2C:
 //
 //	tinygo flash -target=xiao-esp32c3 ./examples/lorenz
-//
-// And on the Waveshare RP2350-PiZero with a Pimoroni Display HAT Mini:
-//
-//	tinygo flash -target=waveshare-rp2350-pizero ./examples/lorenz
 package main
 
 import (

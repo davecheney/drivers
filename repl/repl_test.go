@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"tinygo.org/x/drivers"
 	"tinygo.org/x/machine/i2c"
 	"tinygo.org/x/machine/spi"
 )
@@ -130,11 +129,6 @@ func (s *fakeScreen) FillRectangle(x, y, width, height int16, c color.RGBA) erro
 	return nil
 }
 
-func (s *fakeScreen) SetRotation(rotation drivers.Rotation) error {
-	s.log += fmt.Sprint("rotate ", rotation)
-	return nil
-}
-
 func (s *fakeScreen) Command(code uint8, data []byte) error {
 	s.log += fmt.Sprintf("command %x %x", code, data)
 	return nil
@@ -149,7 +143,6 @@ func TestDisplay(t *testing.T) {
 	for _, test := range []struct{ in, log string }{
 		{"fill ff8001", "fill 0 0 128 160 {255 128 1 255} show"},
 		{"rect 1 2 3 4 0000ff", "fill 1 2 3 4 {0 0 255 255} show"},
-		{"rotate 3", "rotate 3 show"},
 		{"cmd 36 c8", "command 36 c8"},
 		{"cmd 21", "command 21 "},
 		{"", ""},
@@ -158,7 +151,6 @@ func TestDisplay(t *testing.T) {
 		{"fill red", ""},
 		{"rect 1 2 3 ff0000", ""},
 		{"rect 1 2 x 4 ff0000", ""},
-		{"rotate 4", ""},
 		{"cmd 100", ""},
 		{"spin 1", ""},
 	} {

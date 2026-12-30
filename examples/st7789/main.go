@@ -14,9 +14,9 @@ import (
 	"time"
 
 	"tinygo.org/x/drivers/repl"
-	"tinygo.org/x/drivers/st7789"
 	"tinygo.org/x/machine/gpio"
 	"tinygo.org/x/machine/spi"
+	"tinygo.org/x/machine/st7789"
 )
 
 var (

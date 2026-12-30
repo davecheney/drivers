@@ -52,10 +52,9 @@ import (
 	"machine"
 	"time"
 
-	"tinygo.org/x/drivers"
-	"tinygo.org/x/drivers/st7789"
 	"tinygo.org/x/machine/gpio"
 	"tinygo.org/x/machine/spi"
+	"tinygo.org/x/machine/st7789"
 	"tinygo.org/x/tinyfont"
 	"tinygo.org/x/tinyfont/proggy"
 )
@@ -84,7 +83,7 @@ var display = &st7789.Driver{
 	Backlight: gpio.NewPin(24, gpio.ActiveHigh).Output(),
 	Width:     240,
 	Height:    240,
-	Rotation:  drivers.Rotation90,
+	Rotation:  st7789.Rotation90,
 }
 
 var (

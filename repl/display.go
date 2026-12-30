@@ -3,7 +3,6 @@ package repl
 import (
 	"image/color"
 
-	"tinygo.org/x/drivers"
 	"tinygo.org/x/drivers/internal/ascii"
 )
 
@@ -11,14 +10,13 @@ import (
 type Screen interface {
 	Size() (w, h int16)
 	FillRectangle(x, y, width, height int16, c color.RGBA) error
-	SetRotation(rotation drivers.Rotation) error
 	Command(code uint8, data []byte) error
 	Display() error // shows the changes, if the driver has a frame buffer
 }
 
 // Display returns the lcd command, which draws on a display and sends commands to its controller.
 func Display(displays ...Screen) Command {
-	return indexed("lcd", "fill <rrggbb> | rect <x> <y> <w> <h> <rrggbb> | rotate <0-3> | cmd <hex byte>...", displays,
+	return indexed("lcd", "fill <rrggbb> | rect <x> <y> <w> <h> <rrggbb> | cmd <hex byte>...", displays,
 		func(d Screen) string {
 			w, h := d.Size()
 			return ascii.Itoa(int(w)) + "x" + ascii.Itoa(int(h))
@@ -50,12 +48,6 @@ func Display(displays ...Screen) Command {
 					return err
 				}
 				return show(d, d.FillRectangle(v[0], v[1], v[2], v[3], c))
-			case verb == "rotate" && len(args) == 1:
-				n, err := parseUint(args[0], 3)
-				if err != nil {
-					return ErrUsage
-				}
-				return show(d, d.SetRotation(drivers.Rotation(n)))
 			case verb == "cmd":
 				data, err := parseBytes(args)
 				if err != nil {

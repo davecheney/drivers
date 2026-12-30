@@ -1,6 +1,6 @@
 # New driver model
 
-Status: draft 51, 2026-12-30. This is the design for the `ndm` branch. The USB host code and its design are in `tinygo.org/x/machine`. The other packages will move there too, one at a time. `gpio`, `spi` and `i2c` are there now.
+Status: draft 52, 2026-12-30. This is the design for the `ndm` branch. The USB host code and its design are in `tinygo.org/x/machine`. The other packages will move there too, one at a time. `gpio`, `spi`, `i2c` and `st7789` are there now.
 
 | Package | State |
 |---|---|
@@ -10,7 +10,8 @@ Status: draft 51, 2026-12-30. This is the design for the `ndm` branch. The USB h
 | `spi` | In `tinygo.org/x/machine/spi`. RP2040, RP2350, ATmega328P and AM335x controllers, and `Do` |
 | `pwm` | RP2040 pins |
 | `tone` | Uses `pwm.Output` |
-| `st7735`, `st7789` | Use `spi.Conn` and output pins |
+| `st7735` | Uses `spi.Conn` and output pins |
+| `st7789` | In `tinygo.org/x/machine/st7789` |
 | `tmp102` | Uses `i2c.Conn` |
 | `ssd1306` | Uses `i2c.Conn` or `spi.Conn` |
 | `dma` | Buffers for the BCM283x |
@@ -474,11 +475,14 @@ A CS pin that is a package variable is inactive before `main` runs. So a device 
 
 ### ST7789
 
-`st7789.Driver` has the same structure as `st7735.Driver`. It also has fields for the frame rate, the vertical sync and the gamma.
+The driver is in `tinygo.org/x/machine/st7789`. It has the same structure as `st7735.Driver`, and fields for the frame rate, the vertical sync and the gamma.
 
+- **It has only the 16-bit format,** and does not use the `pixel` package. `DrawBitmap` names the two methods that it needs from an image, so it accepts a `pixel.Image` in the format `RGB565BE`.
+- **`Rotation` is a `uint8`,** and the constants are in the package of the driver. Each controller supports different rotations.
+- **Without a CS pin, the mode is not clear.** With CS, a Display HAT Mini operates in mode 0 and in mode 3. With CS always active, one test program showed a picture in mode 3, and `lorenz` did not.
 - **It sends the same bytes as the upstream driver.** I compared 16 combinations of rotation, size and offset. The one difference is a window command without effect, which the new driver does not send.
 - **`Sync` returns an error if the display does not report its scan line.** The upstream driver does not return in that case, for example if the bus has no SDI wire.
-- **`SetColorFormat` is not in this version.** It prevents correct drawing, and `DriverOf` selects the format.
+- **`SetColorFormat` is not in this version.** It prevents correct drawing.
 - **`ColumnOffset` and `RowOffset` have no effect with `Rotation0`,** as in the upstream driver. A panel that is not at the start of the memory in that rotation does not display correctly.
 
 `st7735` and `st7789` contain the same code for windows and drawing. A helper for this class of display can replace both copies, after both drivers operate on hardware.
@@ -1152,7 +1156,7 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 | `repl` | `REPL`, `Command`, and one function for each class of device | all |
 | `repl/bank` | `Bank`, and one file for each chip family | RP2040, RP2350, BCM283x, AM335x, ESP32-C3 |
 | `pwm` | `Output`, and one file for each chip family | RP2040 |
-| `st7735`, `st7789`, `tmp102`, `ssd1306` | The existing drivers, changed to use a `Conn` | all |
+| `st7735`, `tmp102`, `ssd1306` | The existing drivers, changed to use a `Conn` | all |
 | `tone` | The existing driver, changed to use a `pwm.Output` | all |
 | `dma` | `Buffer`, and one file for each chip family | BCM2835, BCM2836, BCM2837 |
 | `framebuffer` | `Buffer`, `Flush`, and one file for each controller | BCM2835, BCM2836, BCM2837, BCM2711 |
@@ -1163,7 +1167,7 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 | `encoders` | `Quadrature`, a rotary encoder | all, with input pins that have `OnChange` |
 | `examples/console` | A REPL on a monitor | `beaglebone-black` |
 | `examples/gpio` | Blink | `pico` |
-| `examples/lorenz` | The Lorenz attractor | `examples/lorenz/microview.json`, on the MicroView, `xiao-esp32c3` with an SSD1306 on I2C, and `waveshare-rp2350-pizero` with a Display HAT Mini |
+| `examples/lorenz` | The Lorenz attractor | `examples/lorenz/microview.json`, on the MicroView, and `xiao-esp32c3` with an SSD1306 on I2C. The version for the `waveshare-rp2350-pizero` is in `tinygo.org/x/machine` |
 | `examples/macropad-rp2040` | Shows the keys, the encoder and an I2C scan on the display | `macropad-rp2040` |
 | `examples/macropad-rp2040-synth` | A small synthesizer | `macropad-rp2040` |
 | `examples/tone` | A siren with two tones | `macropad-rp2040` |
@@ -1312,7 +1316,6 @@ The bus in software and `tmp102` ran on QEMU's `mps2-an385` machine with a simul
 | Pattern | A black screen. The corners are red (top left), green (top right), blue (bottom left) and white (bottom right) |
 | Edges | No noise, and each corner square touches two edges |
 | `lcd 0 fill ff0000` | A red screen |
-| `lcd 0 rotate 1`, then `lcd 0 rect 0 0 20 20 00ff00` | A green square in the top left corner, with the display turned 90 degrees |
 
 If the colors or the edges are not correct, the panel needs other settings. `st7735/README.md` has a table. Record the settings of the panel here.
 
@@ -1334,7 +1337,6 @@ If the colors or the edges are not correct, the panel needs other settings. `st7
 | Start | No random pixels before the first frame |
 | `examples/ssd1306` | A ball draws a line that touches all four edges. The picture does not move or change after some minutes |
 | `lcd 0 fill ffffff` | All pixels are on, and the ball removes them |
-| `lcd 0 rotate 2` | The picture turns 180 degrees and touches the same edges |
 | Remove the I2C display and connect it again | An error each second, and then the picture starts again |
 
 A 128x64 SPI module on a `pico` needs one more check, because of the note in the upstream driver. The picture must be correct after 128 frames.
