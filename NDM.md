@@ -1,21 +1,22 @@
 # New driver model
 
-Status: draft 52, 2026-12-30. This is the design for the `ndm` branch. The USB host code and its design are in `tinygo.org/x/machine`. The other packages will move there too, one at a time. `gpio`, `spi`, `i2c` and `st7789` are there now.
+Status: draft 53, 2026-12-30. This is the design for the `ndm` branch. The USB host code and its design are in `tinygo.org/x/machine`. The other packages will move there too, one at a time. `gpio`, `spi`, `i2c`, `st7789`, `ssd1306` and `encoders` are there now.
 
 | Package | State |
 |---|---|
 | `gpio` | In `tinygo.org/x/machine/gpio`. The pins of the Raspberry Pi firmware are in `tinygo.org/x/machine/videocore` |
 | `i2c` | In `tinygo.org/x/machine/i2c`. RP2040, RP2350, AM335x and ESP32-C3 controllers, and a bus in software |
+| `mcp23017`, `ft2232h` | In `tinygo.org/x/machine`. The pins of an I2C expander and of a USB device, for any driver that uses pins. `ft2232h` also has an SPI bus |
 | `repl` | `Output`, `SPI`, `I2C` and `Display` commands |
-| `spi` | In `tinygo.org/x/machine/spi`. RP2040, RP2350, ATmega328P and AM335x controllers, and `Do` |
+| `spi` | In `tinygo.org/x/machine/spi`. RP2040, RP2350, ATmega328P and AM335x controllers, a bus in software, and `Do` |
 | `pwm` | RP2040 pins |
 | `tone` | Uses `pwm.Output` |
 | `st7735` | Uses `spi.Conn` and output pins |
 | `st7789` | In `tinygo.org/x/machine/st7789` |
 | `tmp102` | Uses `i2c.Conn` |
-| `ssd1306` | Uses `i2c.Conn` or `spi.Conn` |
+| `ssd1306` | In `tinygo.org/x/machine/ssd1306` |
 | `dma` | Buffers for the BCM283x |
-| `encoders` | A rotary encoder on two input pins with interrupts |
+| `encoders` | In `tinygo.org/x/machine/encoders` |
 | `sdhcd` | The SDHCI controller of the BCM283x, and the registers and data of SDIO devices. See [SDIO](#sdio) |
 | `cyw43` | The BCM43430 Wi-Fi chip, with WPA2 and open networks. See [SDIO](#sdio) |
 | `sdcard`, `block` | Design only, not agreed, on hold. See [Storage](#storage) |
@@ -255,9 +256,9 @@ I compiled a driver with one pin, and a method that only calls `Set(true)`. The 
 
 `TestOutputOneStore` checks the first rule for a pin in a variable and for a pin in a device. `TestPinWritesNoRegisters` checks the second rule. It compares a program that defines two pins with a program that does not. Both tests are in `tinygo.org/x/machine/gpio`.
 
-### Not solved
+### Pins of an expander
 
-- **A pin of an expander in a package variable.** Its `Output` uses the I2C bus before `main` runs. I did not test this.
+- **A pin of an expander can be in a package variable.** Its `Output` uses the I2C bus before `main` runs. This works with the MCP23017 on a Raspberry Pi Pico.
 
 ### Banks
 
@@ -1156,7 +1157,7 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 | `repl` | `REPL`, `Command`, and one function for each class of device | all |
 | `repl/bank` | `Bank`, and one file for each chip family | RP2040, RP2350, BCM283x, AM335x, ESP32-C3 |
 | `pwm` | `Output`, and one file for each chip family | RP2040 |
-| `st7735`, `tmp102`, `ssd1306` | The existing drivers, changed to use a `Conn` | all |
+| `st7735`, `tmp102` | The existing drivers, changed to use a `Conn` | all |
 | `tone` | The existing driver, changed to use a `pwm.Output` | all |
 | `dma` | `Buffer`, and one file for each chip family | BCM2835, BCM2836, BCM2837 |
 | `framebuffer` | `Buffer`, `Flush`, and one file for each controller | BCM2835, BCM2836, BCM2837, BCM2711 |
@@ -1164,7 +1165,6 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 | `sdhcd` | `Controller`, `Open`, and the registers and data of a device | all |
 | `sdhcd`, `sdhci_bcm283x.go` | The controller driver | BCM2835, BCM2836, BCM2837 |
 | `cyw43` | The BCM43430 | all, with an `sdhcd.Controller` |
-| `encoders` | `Quadrature`, a rotary encoder | all, with input pins that have `OnChange` |
 | `examples/console` | A REPL on a monitor | `beaglebone-black` |
 | `examples/gpio` | Blink | `pico` |
 | `examples/lorenz` | The Lorenz attractor | `examples/lorenz/microview.json`, on the MicroView, and `xiao-esp32c3` with an SSD1306 on I2C. The version for the `waveshare-rp2350-pizero` is in `tinygo.org/x/machine` |
@@ -1276,7 +1276,7 @@ To load the program on the serial line in place of the SD card, build with `-no-
 
 The rotary encoder check is for the MacroPad RP2040. Its target is `macropad-rp2040`.
 
-| Check of `examples/encoders/quadrature-interrupt` | Expected result |
+| Check of `examples/encoder` in `tinygo.org/x/machine` | Expected result |
 |---|---|
 | Turn the encoder clockwise by one position | One `position` line, one higher or one lower than the last |
 | Turn it back by one position | The last number again |

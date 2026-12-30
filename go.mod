@@ -13,7 +13,7 @@ require (
 	golang.org/x/exp v0.0.0-20241204233417-43b7b7cde48d
 	golang.org/x/net v0.33.0
 	tinygo.org/x/machine v0.0.0
-	tinygo.org/x/tinyfont v0.3.0
+	tinygo.org/x/tinyfont v0.7.0
 	tinygo.org/x/tinyterm v0.1.0
 )
 
@@ -23,4 +23,4 @@ require (
 	github.com/kr/text v0.1.0 // indirect
 )
 
-replace tinygo.org/x/machine => github.com/tinygo-org/machine v0.0.0-20261230022226-b02508784133
+replace tinygo.org/x/machine => github.com/tinygo-org/machine v0.0.0-20261230090107-5416a40291f6

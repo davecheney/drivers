@@ -5,9 +5,9 @@ package main
 import (
 	"device/rp"
 
-	"tinygo.org/x/drivers/ssd1306"
 	"tinygo.org/x/machine/gpio"
 	"tinygo.org/x/machine/spi"
+	"tinygo.org/x/machine/ssd1306"
 )
 
 // The display of the Thumby is in the center of the display memory.

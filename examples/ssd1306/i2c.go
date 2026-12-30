@@ -5,9 +5,9 @@ package main
 import (
 	"device/rp"
 
-	"tinygo.org/x/drivers/ssd1306"
 	"tinygo.org/x/machine/gpio"
 	"tinygo.org/x/machine/i2c"
+	"tinygo.org/x/machine/ssd1306"
 )
 
 // A module with 128x64 pixels on GP4 (SDA) and GP5 (SCL).

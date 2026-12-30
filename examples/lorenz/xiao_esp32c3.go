@@ -6,9 +6,9 @@ import (
 	"time"
 
 	"tinygo.org/x/drivers"
-	"tinygo.org/x/drivers/ssd1306"
 	"tinygo.org/x/machine/gpio"
 	"tinygo.org/x/machine/i2c"
+	"tinygo.org/x/machine/ssd1306"
 )
 
 const maxTrail = 1000
