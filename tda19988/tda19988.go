@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"tinygo.org/x/drivers/framebuffer"
-	"tinygo.org/x/drivers/i2c"
+	"tinygo.org/x/machine/i2c"
 )
 
 var (

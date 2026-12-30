@@ -5,12 +5,16 @@ import (
 	"device/rp"
 	"time"
 
-	"tinygo.org/x/drivers/i2c"
 	"tinygo.org/x/drivers/tmp102"
+	"tinygo.org/x/machine/gpio"
+	"tinygo.org/x/machine/i2c"
 )
 
 var (
-	bus i2c.Bus = i2c.NewRP2040(rp.I2C0, 4, 5, 400_000)
+	bus i2c.Bus = i2c.NewDesignWare(rp.I2C0,
+		gpio.NewPin(4, gpio.ActiveLow).WithFunction(gpio.FunctionI2C).OpenDrain(), // SDA
+		gpio.NewPin(5, gpio.ActiveLow).WithFunction(gpio.FunctionI2C).OpenDrain(), // SCL
+		400_000)
 
 	thermo = &tmp102.Driver{Conn: i2c.Conn{Bus: bus, Address: tmp102.Address}}
 )

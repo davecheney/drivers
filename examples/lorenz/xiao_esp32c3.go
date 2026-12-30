@@ -14,7 +14,7 @@ const maxTrail = 1000
 
 // A module with 128x64 pixels on D4 (SDA) and D5 (SCL).
 var (
-	bus i2c.Bus = i2c.NewESP32C3(6, 7, 400_000)
+	bus = i2c.NewESP32C3(6, 7, 400_000)
 
 	display = &ssd1306.Driver{
 		Conn:   &ssd1306.I2C{Bus: bus, Address: ssd1306.Address_128_32},

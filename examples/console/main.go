@@ -10,10 +10,10 @@ import (
 
 	"tinygo.org/x/drivers/console"
 	"tinygo.org/x/drivers/framebuffer"
-	"tinygo.org/x/drivers/i2c"
 	"tinygo.org/x/drivers/repl"
 	"tinygo.org/x/drivers/repl/bank"
 	"tinygo.org/x/drivers/tda19988"
+	"tinygo.org/x/machine/i2c"
 	"tinygo.org/x/tinyfont/freemono"
 )
 

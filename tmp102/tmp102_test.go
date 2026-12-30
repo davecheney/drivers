@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"tinygo.org/x/drivers/i2c"
+	"tinygo.org/x/machine/i2c"
 )
 
 type sensor struct {

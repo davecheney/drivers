@@ -9,6 +9,7 @@ import (
 	"unsafe"
 
 	"tinygo.org/x/drivers/internal/ascii"
+	"tinygo.org/x/machine/i2c"
 )
 
 // ESP32C3 is the I2C controller of the ESP32-C3.
@@ -97,7 +98,7 @@ func espConnect(pin uint8, signal uint32) {
 		esp.IO_MUX_GPIO_FUN_IE | esp.IO_MUX_GPIO_FUN_WPU)
 }
 
-// Transfer implements Bus.
+// Transfer implements i2c.Bus.
 func (b *ESP32C3) Transfer(address uint8, prefix, w, r []byte) error {
 	written := len(prefix) + len(w)
 	if err := check(address); err != nil {
@@ -126,7 +127,7 @@ func (b *ESP32C3) Transfer(address uint8, prefix, w, r []byte) error {
 		esp.I2C0.DATA.Set(uint32(address << 1))
 		err := b.run(deadline, espStart, espWrite|1, espStop)
 		if err == errNoAck {
-			return ErrNoDevice
+			return i2c.ErrNoDevice
 		}
 		return err
 	}
@@ -184,7 +185,7 @@ func (b *ESP32C3) address(c uint8, deadline time.Time) error {
 	esp.I2C0.DATA.Set(uint32(c))
 	err := b.run(deadline, espStart, espWrite|1, espEnd)
 	if err == errNoAck {
-		return ErrNoDevice
+		return i2c.ErrNoDevice
 	}
 	return err
 }

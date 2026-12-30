@@ -16,12 +16,12 @@ import (
 	"time"
 
 	"tinygo.org/x/drivers/encoders"
-	"tinygo.org/x/drivers/i2c"
 	"tinygo.org/x/drivers/pwm"
 	"tinygo.org/x/drivers/ssd1306"
 	"tinygo.org/x/drivers/tone"
 	"tinygo.org/x/drivers/ws2812"
 	"tinygo.org/x/machine/gpio"
+	"tinygo.org/x/machine/i2c"
 	"tinygo.org/x/machine/spi"
 	"tinygo.org/x/tinyfont"
 	"tinygo.org/x/tinyfont/proggy"
@@ -52,7 +52,10 @@ var (
 		Buffer:       make([]byte, 128*64/8),
 	}
 
-	stemma = i2c.NewRP2040(rp.I2C0, 20, 21, 100_000) // SDA, SCL
+	stemma = i2c.NewDesignWare(rp.I2C0,
+		gpio.NewPin(20, gpio.ActiveLow).WithFunction(gpio.FunctionI2C).OpenDrain(), // SDA
+		gpio.NewPin(21, gpio.ActiveLow).WithFunction(gpio.FunctionI2C).OpenDrain(), // SCL
+		100_000)
 
 	button    = gpio.NewPin(0, gpio.ActiveLow).InputPullUp() // of the encoder
 	amplifier = gpio.NewPin(14, gpio.ActiveHigh).Output()

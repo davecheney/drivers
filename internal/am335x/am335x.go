@@ -13,9 +13,6 @@ const (
 	ClockLCDC  = 0x44e00018
 	ClockSPI0  = 0x44e0004c
 	ClockSPI1  = 0x44e00050
-	ClockI2C0  = 0x44e004b8
-	ClockI2C1  = 0x44e00048
-	ClockI2C2  = 0x44e00044
 	ClockGPIO0 = 0x44e00408
 	ClockGPIO1 = 0x44e000ac // GPIO2 and GPIO3 follow
 )
@@ -83,12 +80,5 @@ func SetFunction(pin uint8, function uint32) {
 func DisablePull(pin uint8) {
 	if p := pad(pin); p != nil {
 		p.SetBits(padPullDisable)
-	}
-}
-
-// EnablePullUp enables the pull-up of a pin.
-func EnablePullUp(pin uint8) {
-	if p := pad(pin); p != nil {
-		p.ReplaceBits(padPullUp, padPullUp|padPullDisable, 0)
 	}
 }

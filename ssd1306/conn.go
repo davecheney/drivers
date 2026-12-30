@@ -1,7 +1,7 @@
 package ssd1306
 
 import (
-	"tinygo.org/x/drivers/i2c"
+	"tinygo.org/x/machine/i2c"
 	"tinygo.org/x/machine/spi"
 )
 

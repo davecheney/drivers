@@ -3,7 +3,7 @@
 // Datasheet: https://download.mikroe.com/documents/datasheets/tmp102-data-sheet.pdf
 package tmp102 // import "tinygo.org/x/drivers/tmp102"
 
-import "tinygo.org/x/drivers/i2c"
+import "tinygo.org/x/machine/i2c"
 
 // Driver operates a sensor. The sensor measures continuously and needs no setup.
 type Driver struct {

@@ -4,8 +4,8 @@ package main
 
 import (
 	"tinygo.org/x/drivers/framebuffer"
-	"tinygo.org/x/drivers/i2c"
 	"tinygo.org/x/drivers/tda19988"
+	"tinygo.org/x/machine/i2c"
 )
 
 type pixel uint16

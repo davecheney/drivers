@@ -1,6 +1,6 @@
 package repl
 
-import "tinygo.org/x/drivers/i2c"
+import "tinygo.org/x/machine/i2c"
 
 // I2C returns the i2c command. The scan and the probe send an address without data.
 // All numbers are hexadecimal, except the index and the count. A register with 4 digits has 2 bytes.

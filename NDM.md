@@ -1,11 +1,11 @@
 # New driver model
 
-Status: draft 49, 2026-12-30. This is the design for the `ndm` branch. The USB host code and its design are in `tinygo.org/x/machine`. The other packages will move there too, one at a time. `gpio` and `spi` are there now.
+Status: draft 50, 2026-12-30. This is the design for the `ndm` branch. The USB host code and its design are in `tinygo.org/x/machine`. The other packages will move there too, one at a time. `gpio`, `spi` and `i2c` are there now.
 
 | Package | State |
 |---|---|
 | `gpio` | In `tinygo.org/x/machine/gpio`. The pins of the Raspberry Pi firmware are in `tinygo.org/x/machine/videocore` |
-| `i2c` | RP2040 controller and a bus in software |
+| `i2c` | In `tinygo.org/x/machine/i2c`. RP2040, RP2350 and AM335x controllers, and a bus in software. The ESP32-C3 controller is still in `ndm` |
 | `repl` | `Output`, `SPI`, `I2C` and `Display` commands |
 | `spi` | In `tinygo.org/x/machine/spi`. RP2040, RP2350, ATmega328P and AM335x controllers, and `Do` |
 | `pwm` | RP2040 pins |
@@ -480,7 +480,10 @@ A CS pin that is a package variable is inactive before `main` runs. So a device 
 `machine.I2C` has the same problem as `machine.SPI`: it contains the registers, the driver, the pins and the speed.
 
 ```go
-var I2C0 i2c.Bus = i2c.NewRP2040(rp.I2C0, 4, 5, 400_000) // SDA, SCL, maximum speed
+var I2C0 i2c.Bus = i2c.NewDesignWare(rp.I2C0,
+	gpio.NewPin(4, gpio.ActiveLow).WithFunction(gpio.FunctionI2C).OpenDrain(), // SDA
+	gpio.NewPin(5, gpio.ActiveLow).WithFunction(gpio.FunctionI2C).OpenDrain(), // SCL
+	400_000) // maximum speed
 
 var Temp = &tmp102.Driver{Conn: i2c.Conn{Bus: I2C0, Address: tmp102.Address}}
 
@@ -494,23 +497,29 @@ type Bus interface {
 - **There is no `Do`.** One `Transfer` is a complete transaction, from the start condition to the stop condition.
 - **`prefix` is a register number or a command.** `Transfer` writes `prefix` and `w` as one message. Without `prefix`, a driver must copy both into one buffer.
 - **`ReadRegister` and `WriteRegister` are helpers of the class.** They do not allocate memory.
-- **There is no `Start`.** The first transfer starts the bus, as for SPI. Incorrect pins or an impossible speed return an error from that transfer.
+- **There is no `Start`.** The first transfer starts the bus, as for SPI. An impossible speed returns an error from that transfer. As for SPI, an incorrect pin gives no error.
 - **A reserved address returns an error.** This includes zero, so a `Conn` without an address does not send a general call.
 - **A transfer without data sends only the address of a write.** The result is nil or `ErrNoDevice`, and the device receives no data. This finds a device that does not accept reads, and a read of one byte does not.
-- **Each transfer has a timeout.** After a timeout, the RP2040 driver resets the controller before the next transfer.
+- **Each transfer has a timeout.** After a timeout, the DesignWare driver resets the controller before the next transfer.
 
 There are four buses:
 
 | Constructor | Pins |
 |---|---|
-| `NewRP2040` | The pins that the controller can use |
+| `NewDesignWare` | Open-drain pins with `FunctionI2C`. The RP2040 and the RP2350 have this controller |
 | `NewAM335x` | The fixed pins of bus 0, 1 or 2 |
 | `NewESP32C3` | Any two pins, except those of the flash and the USB port |
-| `NewBitBang` | Any two pins that `OpenDrain` returns, on any chip |
+| `NewBitBang` | Any two pins that can pull a wire low, release it and read it |
 
-The controllers of the RP2040 and the AM335x cannot send an address without data. For such a transfer, these drivers use the bus in software on the same pins, and then reset the controller. Without the reset, the RP2040 controller sees a busy bus and the next transfer has a timeout.
+The DesignWare controller and the controller of the AM335x cannot send an address without data. For such a transfer, these drivers use the bus in software on the same wires.
 
-On an Adafruit MacroPad RP2040, a scan finds devices at `21` and `26`. The device at `21` does not accept reads. A test with 24000 transfers, with and without data, had no errors at 100 kHz and at 400 kHz.
+- **On the RP2040 and the RP2350, the pins stay connected to the controller.** `Set` of an open-drain pin overrides the output enable of the pin with one register write. So `NewDesignWare` and `NewBitBang` need the same from a pin, and the controller needs no reset.
+- **The ABORT bit of the controller is not an alternative.** At 20 kHz and 100 kHz, the controller always sent a data byte after an acknowledged address.
+- **On the AM335x, the pins change to GPIO.** The driver starts the controller again before the next transfer.
+
+On an Adafruit MacroPad RP2040, a scan finds devices at `21` and `26`. The device at `21` does not accept reads. A test with 24000 transfers, with and without data, had no errors at 100 kHz and at 400 kHz. This was before the pins stayed connected to the controller.
+
+On a Waveshare RP2350-PiZero, the present driver finds two devices at the same addresses, `21` and `26`. In a mix of scans and reads for 5 seconds at each speed, 100 kHz and 400 kHz, only the reads of the device at `21` failed. A logic analyser shows that a scan sends the address, a stop and no data.
 
 On a BeagleBone Black, `NewAM335x(0, 400_000)` finds the same devices as U-Boot, and reads the same data from the EEPROM.
 
@@ -1134,7 +1143,7 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 |---|---|---|
 | `repl` | `REPL`, `Command`, and one function for each class of device | all |
 | `repl/bank` | `Bank`, and one file for each chip family | RP2040, RP2350, BCM283x, AM335x, ESP32-C3 |
-| `i2c` | `Bus`, `Conn`, the bus in software, and one file for each controller | RP2040, AM335x, ESP32-C3 |
+| `i2c` | The ESP32-C3 controller, until it moves to `tinygo.org/x/machine/i2c` | ESP32-C3 |
 | `pwm` | `Output`, and one file for each chip family | RP2040 |
 | `st7735`, `st7789`, `tmp102`, `ssd1306` | The existing drivers, changed to use a `Conn` | all |
 | `tone` | The existing driver, changed to use a `pwm.Output` | all |

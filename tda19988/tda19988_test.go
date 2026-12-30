@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"tinygo.org/x/drivers/framebuffer"
-	"tinygo.org/x/drivers/i2c"
+	"tinygo.org/x/machine/i2c"
 )
 
 // chip simulates the pages of the transmitter and a connected monitor.

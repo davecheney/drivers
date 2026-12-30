@@ -6,10 +6,10 @@ import (
 	"machine"
 	"time"
 
-	"tinygo.org/x/drivers/i2c"
 	"tinygo.org/x/drivers/repl"
 	"tinygo.org/x/drivers/repl/bank"
 	"tinygo.org/x/machine/gpio"
+	"tinygo.org/x/machine/i2c"
 	"tinygo.org/x/machine/spi"
 )
 

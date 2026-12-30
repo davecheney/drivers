@@ -6,8 +6,8 @@ import (
 	"time"
 
 	"tinygo.org/x/drivers/framebuffer"
-	"tinygo.org/x/drivers/i2c"
 	"tinygo.org/x/drivers/tda19988"
+	"tinygo.org/x/machine/i2c"
 )
 
 var hdmi = &tda19988.Driver{Bus: i2c.NewAM335x(0, 400_000)}

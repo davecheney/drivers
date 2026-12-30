@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"tinygo.org/x/drivers"
-	"tinygo.org/x/drivers/i2c"
+	"tinygo.org/x/machine/i2c"
 	"tinygo.org/x/machine/spi"
 )
 
