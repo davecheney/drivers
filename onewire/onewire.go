@@ -45,6 +45,7 @@ func (d *Device) Configure(config Config) {}
 
 // Reset pull DQ line low, then up.
 func (d Device) Reset() error {
+	d.p.Low()
 	d.p.Configure(machine.PinConfig{Mode: machine.PinOutput})
 	time.Sleep(480 * time.Microsecond)
 	d.p.Configure(machine.PinConfig{Mode: machine.PinInputPullup})
@@ -59,6 +60,7 @@ func (d Device) Reset() error {
 
 // WriteBit transmits a bit to 1-Wire bus.
 func (d Device) WriteBit(data uint8) {
+	d.p.Low()
 	d.p.Configure(machine.PinConfig{Mode: machine.PinOutput})
 	if data&1 == 1 { // Send '1'
 		time.Sleep(5 * time.Microsecond)
@@ -81,6 +83,7 @@ func (d Device) Write(data uint8) {
 
 // ReadBit receives a bit from 1-Wire bus.
 func (d Device) ReadBit() (data uint8) {
+	d.p.Low()
 	d.p.Configure(machine.PinConfig{Mode: machine.PinOutput})
 	time.Sleep(3 * time.Microsecond)
 	d.p.Configure(machine.PinConfig{Mode: machine.PinInputPullup})
