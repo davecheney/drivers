@@ -1,6 +1,6 @@
 # New driver model
 
-Status: draft 53, 2026-12-30. This is the design for the `ndm` branch. The USB host code and its design are in `tinygo.org/x/machine`. The other packages will move there too, one at a time. `gpio`, `spi`, `i2c`, `st7789`, `ssd1306` and `encoders` are there now.
+Status: draft 54, 2026-12-31. This is the design for the `ndm` branch. The USB host code and its design are in `tinygo.org/x/machine`. The other packages will move there too, one at a time. `gpio`, `spi`, `i2c`, `st7789`, `ssd1306` and `encoders` are there now.
 
 | Package | State |
 |---|---|
@@ -277,8 +277,8 @@ A logic analyser showed the correct pulses from the REPL, with the last pin as a
 
 ```go
 wire := gpio.NewPin(6, gpio.ActiveLow).OpenDrain()
-wire.Set(true)    // pull the wire low
-low := wire.Get() // true if this pin or a device pulls it low
+wire.Pull(true)      // pull the wire low
+low := wire.IsLow() // true if this pin or a device pulls it low
 ```
 
 The I2C bus in software needs pins that it can pull low, release and read. `OpenDrain` releases the pin and enables its pull-up. It does not use the polarity, because only a low level is active on such a wire.
@@ -526,7 +526,7 @@ There are four buses:
 
 The DesignWare controller and the controller of the AM335x cannot send an address without data. For such a transfer, these drivers use the bus in software on the same wires.
 
-- **On the RP2040 and the RP2350, the pins stay connected to the controller.** `Set` of an open-drain pin overrides the output enable of the pin with one register write. So `NewDesignWare` and `NewBitBang` need the same from a pin, and the controller needs no reset.
+- **On the RP2040 and the RP2350, the pins stay connected to the controller.** `Pull` of an open-drain pin overrides the output enable of the pin with one register write. So `NewDesignWare` and `NewBitBang` need the same from a pin, and the controller needs no reset.
 - **The ABORT bit of the controller is not an alternative.** At 20 kHz and 100 kHz, the controller always sent a data byte after an acknowledged address.
 - **On the AM335x, the pins change to GPIO.** The driver starts the controller again before the next transfer.
 
@@ -572,7 +572,9 @@ var Display = &ssd1306.Driver{
 
 ### SSD1306 on the MicroView
 
-`examples/lorenz` is the same program as on the fork's `dev` branch, with the new drivers. The SparkFun MicroView has an ATmega328P with 2048 bytes of RAM, and a 64x48 display on SPI.
+This version of `examples/lorenz` is now in `tinygo.org/x/machine`. The measurements in this section are from before the move. With TinyGo `dev` of 2026-12-31, the program has a trail of 300 points and needs 1907 bytes of RAM.
+
+The program is the same as on the fork's `dev` branch, with the new drivers. The SparkFun MicroView has an ATmega328P with 2048 bytes of RAM, and a 64x48 display on SPI.
 
 Both programs ran in simavr with a simulated display, and drew the same 400 frames. The new drivers needed 0.2% fewer cycles.
 
@@ -1167,7 +1169,7 @@ All of it is in a long-lived fork of `tinygo.org/x/drivers`, on a branch named `
 | `cyw43` | The BCM43430 | all, with an `sdhcd.Controller` |
 | `examples/console` | A REPL on a monitor | `beaglebone-black` |
 | `examples/gpio` | Blink | `pico` |
-| `examples/lorenz` | The Lorenz attractor | `examples/lorenz/microview.json`, on the MicroView, and `xiao-esp32c3` with an SSD1306 on I2C. The version for the `waveshare-rp2350-pizero` is in `tinygo.org/x/machine` |
+| `examples/lorenz` | The Lorenz attractor | `xiao-esp32c3` with an SSD1306 on I2C. The versions for the other boards are in `tinygo.org/x/machine` |
 | `examples/macropad-rp2040` | Shows the keys, the encoder and an I2C scan on the display | `macropad-rp2040` |
 | `examples/macropad-rp2040-synth` | A small synthesizer | `macropad-rp2040` |
 | `examples/tone` | A siren with two tones | `macropad-rp2040` |

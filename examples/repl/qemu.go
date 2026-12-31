@@ -50,11 +50,11 @@ var shield1 = (*struct {
 })(unsafe.Pointer(uintptr(0x4002a000)))
 
 func newWire(w wire) wire {
-	w.Set(false) // the board starts with a low level
+	w.Pull(false) // the board starts with a low level
 	return w
 }
 
-func (w wire) Set(low bool) {
+func (w wire) Pull(low bool) {
 	if low {
 		shield1.clear.Set(uint32(w))
 	} else {
@@ -62,7 +62,7 @@ func (w wire) Set(low bool) {
 	}
 }
 
-func (w wire) Get() (low bool) { return shield1.set.Get()&uint32(w) == 0 }
+func (w wire) IsLow() (low bool) { return shield1.set.Get()&uint32(w) == 0 }
 
 var (
 	sda = newWire(2)

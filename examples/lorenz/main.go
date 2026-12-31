@@ -1,11 +1,7 @@
 // Draws the Lorenz attractor on any display. A trail of points traces the
 // attractor while the view slowly rotates around the z axis.
 //
-// It runs on the SparkFun MicroView:
-//
-//	tinygo flash -target=./examples/lorenz/microview.json -gc=none -serial=none ./examples/lorenz
-//
-// It also runs on the XIAO ESP32-C3 with an SSD1306 display on I2C:
+// It runs on the XIAO ESP32-C3 with an SSD1306 display on I2C:
 //
 //	tinygo flash -target=xiao-esp32c3 ./examples/lorenz
 package main
@@ -23,7 +19,6 @@ const (
 	dt    = 0.006
 )
 
-// The trail is static so that the example builds with -gc=none.
 var px, py [maxTrail]int16
 
 func main() {
